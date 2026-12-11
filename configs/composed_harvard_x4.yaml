@@ -1,0 +1,45 @@
+# Composed (metadata-hidden) protocol: anisotropic Gaussian * motion blur,
+# decimation, then an entrywise gamma. This is the protocol behind Tables 1-2.
+# Benchmark: HARVARD x4
+
+seed: 0
+scale: 4
+bands: 31
+msi_bands: 3
+spectral_response:
+  path: ../assets/IFMSR_P_N_V2_31x3.npy
+degradation:
+  family: composed
+  gaussian:
+    ksize: 21
+    sigma_x: 3.0
+    sigma_y: 1.2
+    theta_deg: 30
+  motion:
+    length: 7
+    theta_deg: 45
+  gamma: 0.6
+data:
+  path: ../data/harvard_x4/test_harvard_x4.h5
+  regenerate: true
+  limit: null
+backbone:
+  kind: bicubic
+calibration:
+  mode: auto
+  ksize: 21
+  psf_steps: 80
+  gamma_candidates:
+  - 0.5
+  - 0.6
+  - 0.7
+  - 0.8
+  msi_forward_gain: 1.00390625
+  sigma_bounds:
+  - 0.25
+  - 8.0
+  coarse_steps: 32
+  refine_rounds: 6
+correction:
+  alpha: 2.0
+  steps: 160
