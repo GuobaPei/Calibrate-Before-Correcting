@@ -87,7 +87,7 @@ With every backbone corrected alike, calibrated EDSR still ranks first on all fo
 | `src/selftest.py` | Correctness checks that need no data |
 | `configs/` | One YAML per benchmark × protocol |
 | `assets/` | The CAVE/Harvard 31×3 spectral response used by the configs, and the README figures |
-| `baselines/` | The nine backbones: patches to their upstream code, the training launcher and the checkpoint adapters ([README](baselines/README.md)) |
+| `baselines/` | The nine backbones and the UTAL control: patches to their upstream code, the training launchers and the checkpoint adapters ([README](baselines/README.md)) |
 | `lso/` | Model and training code of our EDSR backbone and of LSO, vendored from the LSO repository (MIT) |
 | `realdata/` | The ZY1-02D real-data experiment: Wald-protocol repairs and the band figures ([README](realdata/README.md)) |
 
@@ -95,7 +95,7 @@ No path is hard-coded: every path comes from a config file or a command-line arg
 
 ## Checkpoints
 
-The [v1.0 release](https://github.com/GuobaPei/Calibrate-Before-Correcting/releases/tag/v1.0) holds the 40 checkpoints behind the paper: the nine backbones of Tables 1–2 retrained under the composed protocol on all four benchmarks (36 files) and the supplied-Gaussian EDSR+adapter (4). Run through `src/evaluate.py`, every one of the 40 checkpoints reproduces the paper's open-loop and corrected MPSNR means to within 1.4×10⁻⁴ dB. [`baselines/README.md`](baselines/README.md) covers running and retraining every backbone.
+The [v1.0 release](https://github.com/GuobaPei/Calibrate-Before-Correcting/releases/tag/v1.0) holds the 56 checkpoints behind the paper: the nine backbones of Tables 1–2 retrained under the composed protocol on all four benchmarks (36 files), the supplied-Gaussian EDSR+adapter (4), and UTAL's fusion network and meta-trained corrector for the UTAL control under both protocols (16). Run through `src/evaluate.py`, each of the 40 backbone checkpoints reproduces the paper's open-loop and corrected MPSNR means to within 1.4×10⁻⁴ dB; the UTAL control reproduces its open-loop row and ours to within 2×10⁻⁶ dB, and UTAL's own corrector, which a GPU does not repeat exactly, to within 0.51 dB ([details](baselines/README.md#utal-control)). [`baselines/README.md`](baselines/README.md) covers running and retraining every backbone.
 
 ## Installation
 
