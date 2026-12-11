@@ -1,0 +1,26 @@
+# Supplied-Gaussian protocol: isotropic Gaussian of width 0.5*scale, then
+# decimation. This is the supplied-Gaussian diagnostic protocol.
+# Benchmark: HARVARD x4
+
+seed: 0
+scale: 4
+bands: 31
+msi_bands: 3
+spectral_response:
+  path: ../assets/IFMSR_P_N_V2_31x3.npy
+degradation:
+  family: gaussian
+  sigma: 2.0
+data:
+  path: ../data/harvard_x4/test_harvard_x4.h5
+  regenerate: true
+  limit: null
+backbone:
+  kind: bicubic
+calibration:
+  # The supplied-Gaussian comparison is correction-only: use the numerical
+  # operator above and skip both spatial and radiometric calibration.
+  mode: none
+correction:
+  alpha: 2.0
+  steps: 320

@@ -1,0 +1,21 @@
+# Environment for the reference implementation.
+#
+# The versions below are the ones this release was assembled and smoke-tested
+# against (CPU, macOS). The GPU results in the paper were produced on an
+# Ubuntu 20.04.3 LTS node with NVIDIA A30 (24 GB) accelerators; any PyTorch
+# >= 2.0 build matching the local CUDA runtime reproduces the same numbers,
+# because every operator in this package is plain dense/FFT arithmetic with
+# no custom kernels.
+#
+# Install:
+#   python -m venv .venv && source .venv/bin/activate
+#   pip install -r requirements.txt
+#
+# For GPU, install the torch wheel matching the local CUDA version first,
+# then run this file; see https://pytorch.org for the wheel index.
+
+torch>=2.0            # tested with 2.2.2
+numpy>=1.24,<2.0      # tested with 1.26.0
+scipy>=1.10           # tested with 1.15.2
+h5py>=3.8             # tested with 3.13.0  (Harvard/CAVE v7.3 .mat files)
+PyYAML>=6.0           # tested with 6.0.2
