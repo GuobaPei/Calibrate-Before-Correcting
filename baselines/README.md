@@ -1,6 +1,6 @@
 # Baselines and checkpoints
 
-This folder reproduces the trained rows of the paper: the nine fusion backbones of Tables 1–2 and of the composed universality table, retrained under the composed protocol, plus the supplied-Gaussian EDSR+adapter.
+This folder reproduces the trained rows of the paper: the nine fusion backbones of Tables 1–2 and of the composed universality table, retrained under the composed protocol, plus the supplied-Gaussian EDSR+adapter and the UTAL control.
 
 | Path | Contents |
 |---|---|
@@ -9,13 +9,14 @@ This folder reproduces the trained rows of the paper: the nine fusion backbones 
 | `train.sh` | Retrains one backbone on one benchmark with the settings behind the released checkpoint |
 | `make_x8.py` | Builds the ×8 training files from the ×4 files of the benchmark release |
 | `adapters.py` | Rebuilds a released checkpoint and runs it through `src/evaluate.py` |
+| `utal/` | The UTAL control under both protocols: training, meta-training and evaluation ([below](#utal-control)) |
 | `weights.json` | Every released file: benchmark, SHA-256, parameter count, and the settings that rebuild the network |
 
 EDSR, EDSR+adapter and LSO share one code base, vendored in `../lso/` (MIT, from the LSO repository).
 
 ## Checkpoints
 
-All 40 files are on the [v1.0 release](https://github.com/GuobaPei/Calibrate-Before-Correcting/releases/tag/v1.0), with `SHA256SUMS`. Each is a plain state dict:
+All 56 files are on the [v1.0 release](https://github.com/GuobaPei/Calibrate-Before-Correcting/releases/tag/v1.0), with `SHA256SUMS`. Each is a plain state dict:
 
 ```python
 state = torch.load("composed_otias_cave_x4.pth", weights_only=True)
@@ -25,8 +26,10 @@ state = torch.load("composed_otias_cave_x4.pth", weights_only=True)
 |---|---:|---|
 | `composed_{edsr,lso,lformer,mimo_sst,feinfn,knlconv,otias,specsolver,s3o}_{cave,harvard}_x{4,8}.pth` | 36 | Tables 1–2 and the composed universality table |
 | `gaussian_edsr_adapter_{cave,harvard}_x{4,8}.pth` | 4 | The supplied-Gaussian EDSR+adapter row |
+| `composed_utal_{fusion,adaptor}_{cave,harvard}_x{4,8}.pth` | 8 | The UTAL control of Tables 1–2 and of the composed timing table |
+| `gaussian_utal_{fusion,adaptor}_{cave,harvard}_x{4,8}.pth` | 8 | The supplied-Gaussian UTAL control of the appendix |
 
-Not released: the supplied-Gaussian checkpoints of the seven external backbones, whose appendix rows were replayed from archived open-loop outputs, and the UTAL control of the supplement.
+Not released: the supplied-Gaussian checkpoints of the seven external backbones, whose appendix rows were replayed from archived open-loop outputs.
 
 ## Reproduce a row
 
@@ -88,3 +91,52 @@ The patches leave the compared networks as published, with these exceptions:
 - **KNLConv** (`model.py`, `KernelNonLocalConv`): `conv1` and `conv2` keep the full channel width instead of halving it, `down_conv` receives `span` with its singleton dimension squeezed, and the block output is clamped to [−0.4, 0.4], which kept training finite.
 - **OTIAS** (`model/otias.py`): a package-relative import, and coordinate grids that follow the input's device instead of `.cuda()`.
 - **LFormer** (`model/LFormer.py`): the import of `get_local`, which the module uses as a decorator.
+
+## UTAL control
+
+The UTAL control keeps one fusion network frozen and corrects its output two ways: with UTAL's meta-trained corrector, run on its official 40-stage schedule, and with our method. The network is UTAL's ThreeBranch_Net, trained with UTAL's own recipe. Tables 1–2 report the control under the composed protocol; the appendix reports it under the supplied-Gaussian protocol.
+
+`setup.sh` fetches [UTAL](https://github.com/JiangtaoNie/UAL) at `1b4fd29` into `third_party/UAL`. The scripts in `utal/` import its modules unmodified. UTAL's repository states no licence, so this repository carries only our scripts.
+
+| Script | Does |
+|---|---|
+| `utal/fusion_{gaussian,composed}.py` | Trains UTAL's fusion network: 300 epochs, batch 6, lr 1e-4 with UTAL's 0.7 decay every 10 epochs |
+| `utal/meta_{gaussian,composed}.py` | Meta-trains UTAL's corrector (its adaptor) on the frozen network: 200 epochs, batch 16, lr 5e-5 |
+| `utal/eval_{gaussian,composed}.py` | Scores the open-loop output, UTAL's corrector and ours on one benchmark |
+| `utal/run.sh` | Runs all three for one protocol and benchmark |
+
+The two protocols differ in what UTAL trains on and in our correction:
+
+- **Supplied-Gaussian.** UTAL keeps its randomized training: blur from its kernel pool and a jittered spectral response. The protocol's Gaussian is drawn for one batch in six. Ours is MCC with the supplied Gaussian (α = 2, 320 iterations).
+- **Composed.** Every batch comes from the composed operator. The capture is y = (D x)^0.6, which UTAL's affine downsampler cannot model. UTAL's fidelity term and its meta-training therefore use the capture linearized with our γ̂ = 0.6, as our method does. Ours is SC-MCC.
+
+Score the released checkpoints, with the benchmark data as above:
+
+```bash
+bash baselines/setup.sh
+for f in fusion adaptor; do
+  curl -L -o weights/composed_utal_${f}_cave_x4.pth --create-dirs \
+    https://github.com/GuobaPei/Calibrate-Before-Correcting/releases/download/v1.0/composed_utal_${f}_cave_x4.pth
+done
+python baselines/utal/eval_composed.py --bench cave_x4 \
+    --fusion-ckpt weights/composed_utal_fusion_cave_x4.pth \
+    --meta-ckpt weights/composed_utal_adaptor_cave_x4.pth --csv runs/utal/composed_cave_x4.csv
+```
+
+`eval_gaussian.py` takes the same arguments for the `gaussian_utal_*` files. 
+UTAL's corrector takes 0.5–3.3 minutes per scene on an A30, and the Harvard runs need about 20 GB of GPU memory.
+
+To retrain one setting, run `bash baselines/utal/run.sh composed cave_x4 0`, or the same with `gaussian`. The supplied-Gaussian ×8 runs read the ×8 training files from `make_x8.py`.
+
+**Our check.** We ran the 16 released files through these scripts twice on NVIDIA A30 GPUs (PyTorch 2.5). Both runs reproduce the paper's open-loop row and ours to within 2×10⁻⁶ dB MPSNR, 1×10⁻⁶° SAM and 2×10⁻⁶ ERGAS. UTAL's corrector does not repeat exactly on a GPU: its 400 adaptor updates per scene back-propagate through bilinear upsampling, whose default CUDA gradient is nondeterministic. Two runs with the same inputs and seed differ by about 10⁻³ dB per scene after three stages and by up to 2.0 dB per scene after all 40. The eight means move less: they stayed within 0.51 dB of the paper's. On composed Harvard ×8, where the paper has UTAL 0.02 dB ahead of ours, the order changes from run to run.
+
+| Protocol | Benchmark | Open loop | UTAL corrector: paper / rerun 1 / rerun 2 | Ours |
+|---|---|---:|---|---:|
+| Composed | CAVE ×4 | 45.677 | 46.594 / 46.479 / 46.549 | 48.311 (SC-MCC) |
+| Composed | CAVE ×8 | 44.485 | 45.529 / 45.528 / 45.382 | 46.457 (SC-MCC) |
+| Composed | Harvard ×4 | 46.573 | 48.069 / 48.029 / 48.091 | 48.532 (SC-MCC) |
+| Composed | Harvard ×8 | 46.116 | 47.446 / 47.491 / 47.419 | 47.423 (SC-MCC) |
+| Supplied-Gaussian | CAVE ×4 | 44.194 | 45.336 / 45.558 / 45.841 | 50.346 (MCC) |
+| Supplied-Gaussian | CAVE ×8 | 42.505 | 44.126 / 44.224 / 44.007 | 48.215 (MCC) |
+| Supplied-Gaussian | Harvard ×4 | 46.517 | 47.632 / 47.620 / 47.618 | 49.222 (MCC) |
+| Supplied-Gaussian | Harvard ×8 | 45.578 | 46.875 / 46.811 / 46.737 | 48.250 (MCC) |

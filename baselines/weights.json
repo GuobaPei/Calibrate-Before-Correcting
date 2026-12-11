@@ -1254,5 +1254,253 @@
     "width": 64
    }
   }
+ },
+ {
+  "file": "composed_utal_adaptor_cave_x4.pth",
+  "family": "utal_adaptor_composed",
+  "bench": "cave_x4",
+  "sha256": "199fbb77cf574db8faf6cb1d8dc524f34f1b09e8e9a4222d67decb94a9a4984b",
+  "bytes": 1515010,
+  "n_params": 376483,
+  "meta": {
+   "epoch": 200,
+   "sf": 4,
+   "batch": 16,
+   "seed": 20260726,
+   "exact_prob": 1.0,
+   "observation_space": "linearized",
+   "gamma_hat": 0.6
+  }
+ },
+ {
+  "file": "composed_utal_adaptor_cave_x8.pth",
+  "family": "utal_adaptor_composed",
+  "bench": "cave_x8",
+  "sha256": "77e23aca1281452f66eed5098eaac0d817f5acf7b645d0a1a07dc1bece3c3478",
+  "bytes": 1515010,
+  "n_params": 376483,
+  "meta": {
+   "epoch": 200,
+   "sf": 8,
+   "batch": 16,
+   "seed": 20260726,
+   "exact_prob": 1.0,
+   "observation_space": "linearized",
+   "gamma_hat": 0.6
+  }
+ },
+ {
+  "file": "composed_utal_adaptor_harvard_x4.pth",
+  "family": "utal_adaptor_composed",
+  "bench": "harvard_x4",
+  "sha256": "92a1b995277ee6cde950de41c87b537d679656b5271d31682ebf346a164d7713",
+  "bytes": 1515106,
+  "n_params": 376483,
+  "meta": {
+   "epoch": 200,
+   "sf": 4,
+   "batch": 16,
+   "seed": 20260726,
+   "exact_prob": 1.0,
+   "observation_space": "linearized",
+   "gamma_hat": 0.6
+  }
+ },
+ {
+  "file": "composed_utal_adaptor_harvard_x8.pth",
+  "family": "utal_adaptor_composed",
+  "bench": "harvard_x8",
+  "sha256": "f79a2fb246d17776600ae9cdaf38ac6d02e3974b2f2a11399c8cdc56d42073df",
+  "bytes": 1515106,
+  "n_params": 376483,
+  "meta": {
+   "epoch": 200,
+   "sf": 8,
+   "batch": 16,
+   "seed": 20260726,
+   "exact_prob": 1.0,
+   "observation_space": "linearized",
+   "gamma_hat": 0.6
+  }
+ },
+ {
+  "file": "composed_utal_fusion_cave_x4.pth",
+  "family": "utal_fusion_composed",
+  "bench": "cave_x4",
+  "sha256": "5ebc920fb6cc09ef0f5a0349cf4a8bfc09e2c3dc9bb52011c3055c2685947564",
+  "bytes": 28415718,
+  "n_params": 7097695,
+  "meta": {
+   "epoch": 300,
+   "sf": 4,
+   "batch": 6,
+   "seed": 20260726,
+   "exact_prob": 1.0
+  }
+ },
+ {
+  "file": "composed_utal_fusion_cave_x8.pth",
+  "family": "utal_fusion_composed",
+  "bench": "cave_x8",
+  "sha256": "b3ea17dfff027b7bc901283ebf2bc3c3376003828f48027aaa9fefa7cda40a33",
+  "bytes": 28415718,
+  "n_params": 7097695,
+  "meta": {
+   "epoch": 300,
+   "sf": 8,
+   "batch": 6,
+   "seed": 20260726,
+   "exact_prob": 1.0
+  }
+ },
+ {
+  "file": "composed_utal_fusion_harvard_x4.pth",
+  "family": "utal_fusion_composed",
+  "bench": "harvard_x4",
+  "sha256": "7df7d75ab8cd2a2ccfcb40c68ef132f073954e30865b5c9ecdc590b5363aadf4",
+  "bytes": 28416028,
+  "n_params": 7097695,
+  "meta": {
+   "epoch": 300,
+   "sf": 4,
+   "batch": 6,
+   "seed": 20260726,
+   "exact_prob": 1.0
+  }
+ },
+ {
+  "file": "composed_utal_fusion_harvard_x8.pth",
+  "family": "utal_fusion_composed",
+  "bench": "harvard_x8",
+  "sha256": "6e408b55697b6f9408e6807cb0b69b7c5a62831c15c3ab7f1cc9cab326eb579b",
+  "bytes": 28416028,
+  "n_params": 7097695,
+  "meta": {
+   "epoch": 300,
+   "sf": 8,
+   "batch": 6,
+   "seed": 20260726,
+   "exact_prob": 1.0
+  }
+ },
+ {
+  "file": "gaussian_utal_adaptor_cave_x4.pth",
+  "family": "utal_adaptor_gaussian",
+  "bench": "cave_x4",
+  "sha256": "cbe4b345920bccf46dd0a468c2fd47ef1d6664a0cec9f997c2364fdf9d898f72",
+  "bytes": 1515010,
+  "n_params": 376483,
+  "meta": {
+   "epoch": 200,
+   "sf": 4,
+   "batch": 16,
+   "seed": 20260726,
+   "exact_prob": 0.16666666666666666
+  }
+ },
+ {
+  "file": "gaussian_utal_adaptor_cave_x8.pth",
+  "family": "utal_adaptor_gaussian",
+  "bench": "cave_x8",
+  "sha256": "f68d3091a954eb8862c732daff963697263beb8efeac01c8e576020e1f135028",
+  "bytes": 1515010,
+  "n_params": 376483,
+  "meta": {
+   "epoch": 200,
+   "sf": 8,
+   "batch": 16,
+   "seed": 20260726,
+   "exact_prob": 0.16666666666666666
+  }
+ },
+ {
+  "file": "gaussian_utal_adaptor_harvard_x4.pth",
+  "family": "utal_adaptor_gaussian",
+  "bench": "harvard_x4",
+  "sha256": "dddf9ca966341b4baae984105e95b669d78d8b7e16aa090aaef20d1c48ff5321",
+  "bytes": 1515106,
+  "n_params": 376483,
+  "meta": {
+   "epoch": 200,
+   "sf": 4,
+   "batch": 16,
+   "seed": 20260726,
+   "exact_prob": 0.16666666666666666
+  }
+ },
+ {
+  "file": "gaussian_utal_adaptor_harvard_x8.pth",
+  "family": "utal_adaptor_gaussian",
+  "bench": "harvard_x8",
+  "sha256": "d679362e37c137f352d8292b6c1880682db6eaa137473c9b4031833bee5b2da3",
+  "bytes": 1515106,
+  "n_params": 376483,
+  "meta": {
+   "epoch": 200,
+   "sf": 8,
+   "batch": 16,
+   "seed": 20260726,
+   "exact_prob": 0.16666666666666666
+  }
+ },
+ {
+  "file": "gaussian_utal_fusion_cave_x4.pth",
+  "family": "utal_fusion_gaussian",
+  "bench": "cave_x4",
+  "sha256": "d156e4391fcda7a659c97877572e4702fc977bd1c1c4299ca7861786a23fd9e5",
+  "bytes": 28415718,
+  "n_params": 7097695,
+  "meta": {
+   "epoch": 300,
+   "sf": 4,
+   "batch": 6,
+   "seed": 20260726,
+   "exact_prob": 0.16666666666666666
+  }
+ },
+ {
+  "file": "gaussian_utal_fusion_cave_x8.pth",
+  "family": "utal_fusion_gaussian",
+  "bench": "cave_x8",
+  "sha256": "9cbfdb336ec3d3e9f9baba027d0e61ac1c502a31b8e44a1481b389f271fa184b",
+  "bytes": 28415718,
+  "n_params": 7097695,
+  "meta": {
+   "epoch": 300,
+   "sf": 8,
+   "batch": 6,
+   "seed": 20260726,
+   "exact_prob": 0.16666666666666666
+  }
+ },
+ {
+  "file": "gaussian_utal_fusion_harvard_x4.pth",
+  "family": "utal_fusion_gaussian",
+  "bench": "harvard_x4",
+  "sha256": "7edd697f5a0a492fc9e469e1201a1928a21a325e1ada1a2fd99be81467457158",
+  "bytes": 28416028,
+  "n_params": 7097695,
+  "meta": {
+   "epoch": 300,
+   "sf": 4,
+   "batch": 6,
+   "seed": 20260726,
+   "exact_prob": 0.16666666666666666
+  }
+ },
+ {
+  "file": "gaussian_utal_fusion_harvard_x8.pth",
+  "family": "utal_fusion_gaussian",
+  "bench": "harvard_x8",
+  "sha256": "fbfb3238bf45d3ebf26ed2044c3ad684fd6f14b720b775d7378a3edfe07db309",
+  "bytes": 28416028,
+  "n_params": 7097695,
+  "meta": {
+   "epoch": 300,
+   "sf": 8,
+   "batch": 6,
+   "seed": 20260726,
+   "exact_prob": 0.16666666666666666
+  }
  }
 ]

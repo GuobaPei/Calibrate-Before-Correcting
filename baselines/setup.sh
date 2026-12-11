@@ -5,7 +5,8 @@
 #   bash baselines/setup.sh        # -> third_party/<name>
 #
 # The patches add the composed-protocol data path and the training scripts we ran;
-# baselines/README.md lists the few changes they make to network code.
+# baselines/README.md lists the few changes they make to network code. UTAL, for the
+# UTAL control, is used unmodified: baselines/utal/ imports it.
 set -euo pipefail
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$TOP/third_party"
@@ -29,3 +30,4 @@ fetch KNLNet        https://github.com/Evangelion09/KNLNet.git                  
 fetch OTIAS         https://github.com/shangqideng/OTIAS.git                           d4c2014a8af76cb7ee9fb2ce3a92267776f885ec otias.diff
 fetch SpecSolver    https://github.com/weili419/SpecSolver.git                         00d1cb276a211064c9dce9d0ab0f4e86a8f708a0 specsolver.diff
 fetch S3O           https://github.com/GuobaPei/Selective-Spatial-Spectral-Operator.git 381ff6f626a3a34d4d4fb74c745d4bd98c0e4859 s3o.diff
+fetch UAL           https://github.com/JiangtaoNie/UAL.git                             1b4fd2934ac4bc87bb67c47ad212cf725d587174
