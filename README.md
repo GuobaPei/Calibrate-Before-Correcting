@@ -5,12 +5,13 @@
 [![AAAI 2027](https://img.shields.io/badge/AAAI-2027-1f6feb?style=flat-square)](#citation)
 [![License: MIT](https://img.shields.io/badge/License-MIT-7fbf3f?style=flat-square)](LICENSE)
 [![PyTorch](https://img.shields.io/badge/PyTorch-ee4c2c?style=flat-square&logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![Checkpoints](https://img.shields.io/badge/Checkpoints-v1.0-555555?style=flat-square)](https://github.com/GuobaPei/Calibrate-Before-Correcting/releases/tag/v1.0)
 
 **Jieyuan Pei**, Honghui Xu, Haokai Ding, Xin Yan, Wei Li, Jianwei Zheng
 
 </div>
 
-Official PyTorch implementation of **SC-MCC**, the calibrate-then-correct interface from our AAAI 2027 paper. SC-MCC wraps any frozen spatial–spectral fusion network at test time. It calibrates a small effective degradation operator from the test captures, then corrects each prediction through that operator's matched back-projection. No network weight is updated, and no corrector is learned.
+Official PyTorch implementation of **SC-MCC**, the calibrate-then-correct interface from our AAAI 2027 paper. SC-MCC wraps any frozen spatial–spectral fusion network at test time. It calibrates a small effective degradation operator from the test captures, then corrects each prediction through that operator's matched back-projection. No network weight is updated, and no corrector is learned. The repository also releases the nine trained backbones of the paper with their training code ([`baselines/`](baselines/README.md)).
 
 > **TL;DR.** Fusion networks never check their prediction against the low-resolution hyperspectral capture they were given; degrading a state-of-the-art prediction leaves a discrepancy worth 1–3 dB. Correcting through a mismatched operator can reverse the gain, and deployment hides the operator, so we calibrate it first: one blur kernel shared across the test captures, with the radiometric exponent picked by the high-resolution multispectral image. Under a metadata-hidden composed degradation, this raises all 36 backbone–benchmark means we measured, by +0.65 to +2.06 dB MPSNR.
 
@@ -80,16 +81,21 @@ With every backbone corrected alike, calibrated EDSR still ranks first on all fo
 | `src/ttt.py` | Test-time training on the same residual (the weight-space control) |
 | `src/metrics.py` | MPSNR, SAM, ERGAS |
 | `src/data.py` | HDF5 benchmark loading; rebuilds the low-resolution capture from ground truth with the config's operator |
-| `src/backbones.py` | Backbone registry: weight-free `bicubic`, and `checkpoint` |
+| `src/backbones.py` | Backbone registry: weight-free `bicubic`, the released checkpoints (`baseline`), and `checkpoint` for a network of your own |
 | `src/evaluate.py` | Main entry point |
 | `src/diagnostics.py` | Supplementary controls: wrong operator, hidden-scale sweep, step-size sweep, convergence, measurement-only calibration |
 | `src/selftest.py` | Correctness checks that need no data |
 | `configs/` | One YAML per benchmark × protocol |
 | `assets/` | The CAVE/Harvard 31×3 spectral response used by the configs, and the README figures |
+| `baselines/` | The nine backbones: patches to their upstream code, the training launcher and the checkpoint adapters ([README](baselines/README.md)) |
+| `lso/` | Model and training code of our EDSR backbone and of LSO, vendored from the LSO repository (MIT) |
+| `realdata/` | The ZY1-02D real-data experiment: Wald-protocol repairs and the band figures ([README](realdata/README.md)) |
 
 No path is hard-coded: every path comes from a config file or a command-line argument.
 
-**Coming next.** The EDSR fusion backbone with its training script, the composed-protocol retraining scripts for the eight compared backbones, and all trained checkpoints will be added to this repository and its Releases page.
+## Checkpoints
+
+The [v1.0 release](https://github.com/GuobaPei/Calibrate-Before-Correcting/releases/tag/v1.0) holds the 40 checkpoints behind the paper: the nine backbones of Tables 1–2 retrained under the composed protocol on all four benchmarks (36 files) and the supplied-Gaussian EDSR+adapter (4). Run through `src/evaluate.py`, every one of the 40 checkpoints reproduces the paper's open-loop and corrected MPSNR means to within 1.4×10⁻⁴ dB. [`baselines/README.md`](baselines/README.md) covers running and retraining every backbone.
 
 ## Installation
 
@@ -98,7 +104,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Tested with Python 3.12, PyTorch 2.2.2, NumPy 1.26, SciPy 1.15, h5py 3.13 and PyYAML 6.0 on CPU. The paper's GPU results were produced on NVIDIA A30 (24 GB) GPUs under Ubuntu 20.04. Every operator is dense or FFT arithmetic with no custom kernels, so any PyTorch ≥ 2.0 gives the same numbers.
+Tested with Python 3.12, PyTorch 2.2.2, NumPy 1.26, SciPy 1.15, h5py 3.13 and PyYAML 6.0 on CPU. The trained backbones need a CUDA GPU and, except EDSR and LSO, their upstream code (`bash baselines/setup.sh`). The paper's GPU results were produced on NVIDIA A30 (24 GB) GPUs under Ubuntu 20.04. Every operator is dense or FFT arithmetic with no custom kernels, so any PyTorch ≥ 2.0 gives the same numbers.
 
 ## Quick check (no data needed)
 
@@ -110,30 +116,15 @@ This builds a synthetic scene, degrades it with a known operator, and checks tha
 
 ## Data
 
-The paper uses two public benchmarks. Neither is redistributed here; download them from their providers:
-
-| Benchmark | Source | Test split |
-|---|---|---|
-| CAVE | Columbia multispectral image database (Yasuma et al.), `www1.cs.columbia.edu/CAVE/databases/multispectral/` | 11 scenes, 512×512×31 |
-| Harvard | Harvard real-world hyperspectral images (Chakrabarti & Zickler), `vision.seas.harvard.edu/hyperspec/` | 10 scenes, 1000×1000×31 |
-
-Convert each test split into one HDF5 file with these datasets:
+The paper uses the CAVE (Yasuma et al.) and Harvard (Chakrabarti & Zickler) databases in the HDF5 form released with LSO on [ModelScope](https://www.modelscope.cn/datasets/WeiLi419/Latent_Spectral_Operators_Cave_and_Harvard). Neither is redistributed here. Put the files under `data/`:
 
 ```
-GT     (N, 31, H, W)        ground-truth cube, float in [0, 1]
-RGB    (N,  3, H, W)        high-resolution MSI synthesized from GT with the spectral response below
-LRHSI  (N, 31, H/r, W/r)    optional; rebuilt from GT by default
+data/
+├── cave_x4/     train_cave(with_up)x4.h5      validation_cave(with_up)x4.h5      test_cave(with_up)x4.h5
+└── Harvard_x4/  train_harvard(with_up)x4.h5   validation_harvard(with_up)x4.h5   test_harvardv3(with_up)x4.h5
 ```
 
-and point the config at it:
-
-```yaml
-data:
-  path: ../data/cave_x4/test_cave_x4.h5
-  regenerate: true
-spectral_response:
-  path: ../assets/IFMSR_P_N_V2_31x3.npy
-```
+Evaluation reads only the test files (CAVE: 11 scenes, 512×512×31; Harvard: 10 scenes, 1000×1000×31) and only their `GT` and `RGB`; the ×8 configs read the same files and rebuild the capture at ×8. The test files we evaluated carry the SHA-256 values ModelScope lists (`3cf20d2f…` for CAVE, `07c92b04…` for Harvard). Another copy works too: point `data.path` at an HDF5 file with `GT (N, 31, H, W)` and `RGB (N, 3, H, W)` in [0, 1]. Training also reads the train and validation files.
 
 **Spectral response.** `assets/IFMSR_P_N_V2_31x3.npy` is the public IFMSR `P_N_V2.mat` response (a Nikon D700 projection), transposed to 31×3; `assets/README.md` documents its source and how closely it reproduces the released HDF5 files. Use it, not the synthetic Gaussian response in `src/spectral.py`, when reproducing the γ selection. The RGB storage conversion contributes the fixed factor 65535 / (256 × 255) = 1.00390625, declared in the composed configs as `calibration.msi_forward_gain`; it is known data-format metadata, not a fitted quantity.
 
@@ -142,11 +133,14 @@ spectral_response:
 ## Reproducing Tables 1–2
 
 ```bash
-python -m src.evaluate --config configs/composed_cave_x4.yaml \
-                       --device cuda --out runs/composed_cave_x4.json
+mkdir -p weights && curl -L -o weights/composed_edsr_cave_x4.pth \
+    https://github.com/GuobaPei/Calibrate-Before-Correcting/releases/download/v1.0/composed_edsr_cave_x4.pth
+python -m src.evaluate --config configs/composed_cave_x4.yaml --device cuda \
+    --set backbone.kind=baseline --set backbone.weights=weights/composed_edsr_cave_x4.pth \
+    --out runs/composed_cave_x4.json
 ```
 
-and likewise for `composed_cave_x8`, `composed_harvard_x4` and `composed_harvard_x8`. The `gaussian_*.yaml` configs run the supplied-Gaussian protocol (`calibration.mode: none`), which isolates matched correction.
+and likewise for `composed_cave_x8`, `composed_harvard_x4` and `composed_harvard_x8` with the matching checkpoint; [`baselines/README.md`](baselines/README.md) gives the other backbones. The `gaussian_*.yaml` configs run the supplied-Gaussian protocol (`calibration.mode: none`), which isolates matched correction.
 
 Fixed settings, identical for every backbone and benchmark:
 
@@ -168,7 +162,7 @@ Target values for the calibrated EDSR, mean over the test scenes (Tables 1–2):
 | Harvard ×4 | 48.833 | 2.149 | 1.681 | 47.723 |
 | Harvard ×8 | 47.857 | 2.437 | 1.939 | 47.060 |
 
-**Backbones.** The weight-free `bicubic` backbone exercises every code path without downloads. To correct a trained network, set
+**Backbones.** The configs default to the weight-free `bicubic` backbone, which exercises every code path without downloads. `kind: baseline` runs a released checkpoint. To correct a network of your own, set
 
 ```yaml
 backbone:
@@ -195,7 +189,11 @@ python -m src.diagnostics --config configs/composed_cave_x4.yaml --which all \
 | `convergence` | MPSNR against the iteration count. |
 | `measurement_only` | Is the frozen prediction needed for calibration? Selects γ by two-fold held-out measurement L1 on registered HR-MSI/LR-HSI pairs, fits one shared PSF on all scenes, and passes it to the same correction. |
 
-Run one with, for example, `--which measurement_only`.
+Run one with, for example, `--which measurement_only`. The grid probes of the supplement are config changes: `degradation.gamma` sets the generating exponent (`--set degradation.gamma=0.63`), and the `calibration.gamma_candidates` list in the YAML file sets the grid.
+
+## Real data
+
+`realdata/zy1d.py` runs the ZY1-02D experiment: both backbones, trained on simulated CAVE data, on a real satellite pair under Wald's protocol, with MCC and the two LR-only repairs, plus the band figures of the supplement. [`realdata/README.md`](realdata/README.md) lists the inputs and the expected table.
 
 ## Notes
 
@@ -216,8 +214,8 @@ Run one with, for example, `--which measurement_only`.
 
 ## Acknowledgements
 
-We thank the providers of the CAVE and Harvard databases, the IFMSR authors for the spectral response, and the authors of the compared backbones for releasing their code.
+We thank the providers of the CAVE and Harvard databases, the LSO authors for the HDF5 release of both, the IFMSR authors for the spectral response, and the authors of the compared backbones for releasing their code.
 
 ## License
 
-MIT; see [LICENSE](LICENSE).
+MIT; see [LICENSE](LICENSE). `lso/` keeps its own MIT licence (`lso/LICENSE`). The patches in `baselines/patches/` apply to third-party code that keeps its authors' terms.

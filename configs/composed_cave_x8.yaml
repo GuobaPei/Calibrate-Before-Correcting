@@ -20,7 +20,7 @@ degradation:
     theta_deg: 45
   gamma: 0.6
 data:
-  path: ../data/cave_x8/test_cave_x8.h5
+  path: '../data/cave_x4/test_cave(with_up)x4.h5'
   regenerate: true
   limit: null
 backbone:

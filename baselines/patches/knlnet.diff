@@ -1,0 +1,647 @@
+diff --git a/data.py b/data.py
+index 0f61318..c136652 100644
+--- a/data.py
++++ b/data.py
+@@ -1,28 +1,45 @@
+-import torch.utils.data as data
+-import torch
+-import h5py
+-
+-class DatasetFromHdf5(data.Dataset):
+-    def __init__(self, file_path):
+-        super(DatasetFromHdf5, self).__init__()
+-        dataset = h5py.File(file_path)
+-
+-
+-        self.GT = dataset.get("GT")
+-        # self.UP = dataset.get("HSI_up")
+-        self.LRHSI = dataset.get("HSI_up")
+-        self.RGB = dataset.get("RGB")
+-
+-
+-
+-
+-    #####必要函数
+-    def __getitem__(self, index):
+-        return torch.from_numpy(self.GT[index, :, :, :]).float(), \
+-               torch.from_numpy(self.LRHSI[index, :, :, :]).float(), \
+-               torch.from_numpy(self.RGB[index, :, :, :]).float()
+-
+-
+-                   #####必要函数
+-    def __len__(self):
+-        return self.GT.shape[0]
++import torch.utils.data as data
++import torch
++import h5py
++import numpy as np
++import os
++
++try:
++    from lso_gauss_regen import regen_enabled, regen_from_gt
++except ImportError:
++    from .lso_gauss_regen import regen_enabled, regen_from_gt
++
++
++class DatasetFromHdf5(data.Dataset):
++    def __init__(self, file_path):
++        super(DatasetFromHdf5, self).__init__()
++        dataset = h5py.File(file_path, "r")
++
++        self.GT = dataset.get("GT")
++        # KNLNet feeds the bicubic-UPSAMPLED HSI ("HSI_up") as its LR input.
++        self.LRHSI = dataset.get("HSI_up")
++        self.RGB = dataset.get("RGB")
++
++        # --- LSO gaussian-protocol regen (env LSO_REGENERATE_LRHSI=1) ---
++        # x4 stored HSI_up is BICUBIC; regenerate the authoritative LSO gaussian
++        # LR (+ bicubic-up) from GT so numbers match the LSO paper table. x8
++        # stored HSI_up is already gaussian -> leave env unset there.
++        self._regen = regen_enabled()
++        self._up_g = None
++        if self._regen:
++            gt_all = np.asarray(self.GT, dtype=np.float32)
++            raw_lr_h = dataset["LRHSI"].shape[-1]
++            sf = int(round(gt_all.shape[-1] / raw_lr_h))
++            _lr_g, self._up_g = regen_from_gt(gt_all, sf, tag=os.path.basename(file_path))
++            self._gt_mem = torch.from_numpy(gt_all).float()
++            self._rgb_mem = torch.from_numpy(np.asarray(self.RGB, dtype=np.float32)).float()
++
++    def __getitem__(self, index):
++        if self._regen:
++            return self._gt_mem[index], self._up_g[index], self._rgb_mem[index]
++        return torch.from_numpy(self.GT[index, :, :, :]).float(), \
++               torch.from_numpy(self.LRHSI[index, :, :, :]).float(), \
++               torch.from_numpy(self.RGB[index, :, :, :]).float()
++
++    def __len__(self):
++        return self.GT.shape[0]
+diff --git a/lso_gauss_regen.py b/lso_gauss_regen.py
+new file mode 100644
+index 0000000..e4e019b
+--- /dev/null
++++ b/lso_gauss_regen.py
+@@ -0,0 +1,120 @@
++"""LSO gaussian LR regeneration shim (env-gated by LSO_REGENERATE_LRHSI=1).
++
++Drop-in helper so OTIAS / KNLNet can train on the *authoritative LSO gaussian*
++LR (sigma=0.5*sf, ksize=2*ceil(3*sigma)+1, circular-conv OTF, stride-sf decimate)
++instead of the stored bicubic LRHSI in the (with_up) h5 -- making numbers
++comparable to the LSO paper table. Byte-identical degradation to
++SpecSolver/data/LSO_H5_Dataset.py and lso/tools/dataset.py:H_z.
++
++x8 stored h5 LR is already gaussian, so this is only needed for x4. Gate it on
++the env LSO_REGENERATE_LRHSI=1 so the published x8 path stays untouched when off.
++
++COMPOSED NON-LINEAR DEGRADATION (env LSO_COMPLEX_DEGRAD=1, LSO_CX_GAMMA=0.6):
++when on, the gaussian OTF is replaced by a composed anisotropic-gaussian*motion
++PSF (byte-identical to Efficient-MIF/task_datasets/HISR.py:_composed_otf) and a
++monotone gamma `lr = lr.clamp_min(1e-6)**gamma` is applied to the (small) LR
++BEFORE the bicubic upsample -- matching the EMIF composed-degradation pipeline.
++"""
++import os
++import math
++import numpy as np
++import torch
++import cv2
++import importlib.util as _ilu
++from scipy.signal import convolve2d as _cv
++
++_PYPHER_PATH = os.environ["LSO_PYPHER"]
++_spec = _ilu.spec_from_file_location("lso_pypher", _PYPHER_PATH)
++_Pypher = _ilu.module_from_spec(_spec)
++_spec.loader.exec_module(_Pypher)
++
++
++def regen_enabled():
++    return os.environ.get("LSO_REGENERATE_LRHSI", "0") == "1"
++
++
++def _otf(sf, H, W):
++    sigma = 0.5 * float(sf)
++    ksize = 2 * int(np.ceil(3 * sigma)) + 1
++    psf = np.multiply(cv2.getGaussianKernel(ksize, sigma),
++                      (cv2.getGaussianKernel(ksize, sigma)).T)
++    fft_B = _Pypher.psf2otf(psf, [H, W])
++    Bc = torch.from_numpy(fft_B.copy()).to(torch.complex64)[None, None, ...]
++    return Bc, sigma, ksize
++
++
++def _composed_otf(sf, H, W):
++    """Composed complex PSF (anisotropic gaussian * motion blur) -> OTF, matches lso/tools/dataset.py."""
++    import math as _m
++    from scipy.signal import convolve2d as _cv
++    Kk = 21; cen = Kk // 2
++    ax = np.arange(Kk) - cen; xx, yy = np.meshgrid(ax, ax)
++    sx, sy, th = 3.0, 1.2, _m.radians(30); c, sgn = _m.cos(th), _m.sin(th)
++    xr = c * xx + sgn * yy; yr = -sgn * xx + c * yy
++    ag = np.exp(-0.5 * ((xr / sx) ** 2 + (yr / sy) ** 2)); ag = ag / ag.sum()
++    mo = np.zeros((Kk, Kk)); L = 7; cm, sm = _m.cos(_m.radians(45)), _m.sin(_m.radians(45))
++    for t in np.linspace(-(L - 1) / 2, (L - 1) / 2, L * 4):
++        xi = int(round(cen + t * cm)); yi = int(round(cen + t * sm))
++        if 0 <= xi < Kk and 0 <= yi < Kk: mo[yi, xi] += 1.0
++    mo = mo / mo.sum(); psf = _cv(ag, mo, mode="same"); psf = psf / psf.sum()
++    fft_B = _Pypher.psf2otf(psf, [H, W])
++    Bc = torch.from_numpy(fft_B.copy()).to(torch.complex64)[None, None, ...]
++    print(f"[CX-DEGRAD] composed anisotropic(3.0,1.2,30)*motion(7,45) PSF, sf={sf}", flush=True)
++    return Bc, 0.0, Kk
++
++
++def _Hz(gt, sf, Bc):
++    """gt:(C,H,W) -> gaussian LR (C,H/sf,W/sf). Verbatim LSO H_z."""
++    z = gt.unsqueeze(0)
++    f = torch.fft.fft2(z, dim=(-2, -1))
++    Hz = torch.fft.ifft2(f * Bc, dim=(-2, -1))
++    x = Hz[:, :, 0::sf, 0::sf].real
++    return x.squeeze(0)
++
++
++def regen_lr_and_up(gt_np, tag=""):
++    """gt_np: (N,C,H,W) float32 numpy/array. sf inferred so LR is (N,C,H/sf,W/sf).
++
++    Returns (lr (N,C,h,w), up (N,C,H,W)) as float32 torch tensors.
++    `up` = bicubic upsample of the gaussian LR back to (H,W) -- the model's
++    "HSI_up" input. sf is taken as the integer making H/sf an integer and
++    matching the known x4 stored LR (H/4); we pass it explicitly via caller.
++    """
++    raise NotImplementedError  # callers use regen_from_gt with explicit sf
++
++
++def regen_from_gt(GT, sf, tag=""):
++    """GT: torch.FloatTensor (N,C,H,W). Returns (lr (N,C,h,w), up (N,C,H,W)).
++
++    LSO_COMPLEX_DEGRAD=1 -> composed anisotropic-gaussian*motion PSF + gamma
++    (LSO_CX_GAMMA, default 0.6) applied to LR before the bicubic upsample,
++    matching Efficient-MIF/task_datasets/HISR.py.
++    """
++    if not torch.is_tensor(GT):
++        GT = torch.from_numpy(np.asarray(GT, dtype=np.float32)).float()
++    GT = GT.float()
++    N, C, H, W = GT.shape
++    _cx = os.environ.get("LSO_COMPLEX_DEGRAD", "0") == "1"
++    if _cx:
++        Bc, sigma, ksize = _composed_otf(sf, H, W)
++        _gamma = float(os.environ.get("LSO_CX_GAMMA", "0.6"))
++    else:
++        Bc, sigma, ksize = _otf(sf, H, W)
++        _gamma = None
++    print(f"[LSO-DEGRAD] {tag} LSO_REGENERATE_LRHSI=1 LSO_COMPLEX_DEGRAD={int(_cx)} "
++          f"sf={sf} sigma={sigma} ksize={ksize} gamma={_gamma} GT={tuple(GT.shape)} "
++          f"-> regenerating LR + bicubic-up ...",
++          flush=True)
++    lr = torch.empty((N, C, H // sf, W // sf), dtype=torch.float32)
++    with torch.no_grad():
++        for i in range(N):
++            lr[i] = _Hz(GT[i], sf, Bc)
++            if i % 500 == 0 and i > 0:
++                print(f"[LSO-DEGRAD] {tag} {i}/{N}", flush=True)
++        # composed-degradation gamma on the (small) LR BEFORE bicubic-up (EMIF parity)
++        if _cx:
++            lr = lr.clamp_min(1e-6).pow(_gamma)
++        up = torch.nn.functional.interpolate(
++            lr, size=(H, W), mode='bicubic', align_corners=False)
++    print(f"[LSO-DEGRAD] {tag} done. LR={tuple(lr.shape)} UP={tuple(up.shape)}", flush=True)
++    return lr, up
+diff --git a/model.py b/model.py
+index 04def85..f68eb69 100644
+--- a/model.py
++++ b/model.py
+@@ -97,8 +97,8 @@ class KernelNonLocalConv(nn.Module):
+         self.unfold = nn.Unfold(kernel_size=self.kernel_size, dilation=1, padding=1, stride=1)
+ 
+         self.conv_weight = nn.Conv2d(self.in_channels, out_channels=8, kernel_size=3, stride=1, padding=1)
+-        self.conv1 = nn.Conv2d(self.in_channels, self.in_channels//2, kernel_size=3, stride=1, padding=1)
+-        self.conv2 = nn.Conv2d(self.in_channels//2, self.in_channels, kernel_size=3, stride=1, padding=1)
++        self.conv1 = nn.Conv2d(self.in_channels, self.in_channels, kernel_size=3, stride=1, padding=1)  # FIX: keep 64ch so per-pixel 64x64 expert kernel + ufx.view(64) are consistent
++        self.conv2 = nn.Conv2d(self.in_channels, self.in_channels, kernel_size=3, stride=1, padding=1)  # FIX: matches conv1 64ch
+         self.weight = nn.Parameter(torch.Tensor(8, self.in_channels, self.in_channels, 1, 1))
+ 
+         self.avg_pooling = functools.partial(F.adaptive_avg_pool2d, output_size=(1, 1))
+@@ -112,7 +112,7 @@ class KernelNonLocalConv(nn.Module):
+         channel_feature = self.channel_conv(x).view(b, self.in_channels, 1, h, w)
+         span = span.view(b, self.kernel_size**2, h, w).unsqueeze(1)
+ 
+-        kernel = self.down_conv(span)
++        kernel = self.down_conv(span.squeeze(1))  # FIX: span is [b,1,9,h,w]; down_conv is Conv2d(9->64) needs 4D [b,9,h,w]
+         kernel = self.down_conv1(kernel)
+         kernel = self.down_conv2(kernel)
+ 
+@@ -149,7 +149,9 @@ class KernelNonLocalConv(nn.Module):
+         output = (ufx * conv_kernel).sum(2)
+         output = self.conv2(output)
+         
+-        return output + feat
++        out = output + feat
++        out = out.clamp(-0.4, 0.4)
++        return out
+ 
+ class KNLNet(nn.Module):
+     def __init__(self):
+diff --git a/train_cave_x4.py b/train_cave_x4.py
+new file mode 100644
+index 0000000..f1b696d
+--- /dev/null
++++ b/train_cave_x4.py
+@@ -0,0 +1,96 @@
++import os, time, argparse
++import numpy as np
++import torch
++import torch.nn as nn
++import torch.optim as optim
++import torch.backends.cudnn as cudnn
++from torch.utils.data import DataLoader
++from torch.utils.tensorboard import SummaryWriter
++
++from data import DatasetFromHdf5
++from model import KNLNet
++
++SEED = 1
++torch.manual_seed(SEED); torch.cuda.manual_seed(SEED); torch.cuda.manual_seed_all(SEED)
++cudnn.benchmark = True; cudnn.deterministic = True
++
++ap = argparse.ArgumentParser()
++DATA = "data/cave_x4"
++ap.add_argument("--train_h5", default=os.path.join(DATA, "train_cave(with_up)x4.h5"))
++ap.add_argument("--val_h5",   default=os.path.join(DATA, "validation_cave(with_up)x4.h5"))
++ap.add_argument("--model_folder", default="weights_cave_x4/")
++ap.add_argument("--epochs", type=int, default=1000)
++ap.add_argument("--ckpt_step", type=int, default=50)
++ap.add_argument("--batch_size", type=int, default=32)
++ap.add_argument("--lr", type=float, default=1e-4)
++ap.add_argument("--smoke", type=int, default=0, help="if >0, run only N iters of 1 epoch and exit")
++args = ap.parse_args()
++
++model_folder = args.model_folder
++os.makedirs(model_folder, exist_ok=True)
++
++model = KNLNet().cuda()
++PLoss = nn.L1Loss().cuda()
++optimizer = optim.Adam(model.parameters(), lr=args.lr, weight_decay=0)
++lr_scheduler = torch.optim.lr_scheduler.StepLR(optimizer=optimizer, step_size=200, gamma=0.1)
++writer = SummaryWriter(os.path.join("train_logs", model_folder))
++
++def save_checkpoint(model, epoch):
++    out = os.path.join(model_folder, "{}.pth".format(epoch))
++    torch.save({"net": model.state_dict(), "optimizer": optimizer.state_dict(),
++                "epoch": epoch, "lr": args.lr}, out)
++    print("Checkpoint saved to {}".format(out), flush=True)
++
++def train(training_data_loader, validate_data_loader, start_epoch=0):
++    print("Start training...", flush=True)
++    time_s = time.time()
++    for epoch in range(start_epoch, args.epochs, 1):
++        epoch += 1
++        epoch_train_loss = []
++        model.train()
++        for iteration, batch in enumerate(training_data_loader, 1):
++            GT, LRHSI, HRMSI = batch[0].cuda(), batch[1].cuda(), batch[2].cuda()
++            optimizer.zero_grad()
++            output_HRHSI = model(LRHSI, HRMSI)
++            loss = PLoss(output_HRHSI, GT)
++            epoch_train_loss.append(loss.item())
++            if torch.isfinite(loss):
++                loss.backward()
++                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
++                optimizer.step()
++            else:
++                optimizer.zero_grad()
++            if iteration % 10 == 0:
++                print("===> Epoch[{}]({}/{}): Loss: {:.6f}".format(epoch, iteration, len(training_data_loader), loss.item()), flush=True)
++            if args.smoke and iteration >= args.smoke:
++                print("SMOKE_OK last_loss={:.6f}".format(loss.item()), flush=True); return
++        lr_scheduler.step()
++        t_loss = np.nanmean(np.array(epoch_train_loss))
++        writer.add_scalar("mse_loss/t_loss", t_loss, epoch)
++        print("Epoch: {}/{} training loss: {:.7f}  lr: {:.2e}  elapsed: {:.1f}s".format(
++            epoch, args.epochs, t_loss, optimizer.param_groups[0]["lr"], time.time()-time_s), flush=True)
++        if epoch % args.ckpt_step == 0:
++            save_checkpoint(model, epoch)
++        if epoch % 50 == 0:
++            model.eval(); epoch_val_loss = []
++            with torch.no_grad():
++                for _, batch in enumerate(validate_data_loader, 1):
++                    GT, LRHSI, HRMSI = batch[0].cuda(), batch[1].cuda(), batch[2].cuda()
++                    out = model(LRHSI, HRMSI)
++                    epoch_val_loss.append(PLoss(out, GT).item())
++            v_loss = np.nanmean(np.array(epoch_val_loss))
++            writer.add_scalar("val/loss", v_loss, epoch)
++            print("             validate loss: {:.7f}".format(v_loss), flush=True)
++    writer.close()
++
++if __name__ == "__main__":
++    print("cuda", torch.cuda.is_available(), torch.cuda.get_device_name(0), "ndev", torch.cuda.device_count(), flush=True)
++    train_set = DatasetFromHdf5(args.train_h5)
++    print("train samples", len(train_set), flush=True)
++    training_data_loader = DataLoader(dataset=train_set, num_workers=4, batch_size=args.batch_size,
++                                      shuffle=True, pin_memory=True, drop_last=True)
++    validate_set = DatasetFromHdf5(args.val_h5)
++    print("val samples", len(validate_set), flush=True)
++    validate_data_loader = DataLoader(dataset=validate_set, num_workers=4, batch_size=args.batch_size,
++                                      shuffle=False, pin_memory=True, drop_last=True)
++    train(training_data_loader, validate_data_loader)
+diff --git a/train_cave_x8.py b/train_cave_x8.py
+new file mode 100644
+index 0000000..f353d58
+--- /dev/null
++++ b/train_cave_x8.py
+@@ -0,0 +1,96 @@
++import os, time, argparse
++import numpy as np
++import torch
++import torch.nn as nn
++import torch.optim as optim
++import torch.backends.cudnn as cudnn
++from torch.utils.data import DataLoader
++from torch.utils.tensorboard import SummaryWriter
++
++from data import DatasetFromHdf5
++from model import KNLNet
++
++SEED = 1
++torch.manual_seed(SEED); torch.cuda.manual_seed(SEED); torch.cuda.manual_seed_all(SEED)
++cudnn.benchmark = True; cudnn.deterministic = True
++
++ap = argparse.ArgumentParser()
++DATA = "data/cave_x8"
++ap.add_argument("--train_h5", default=os.path.join(DATA, "train_cave(with_up)x8.h5"))
++ap.add_argument("--val_h5",   default=os.path.join(DATA, "validation_cave(with_up)x8.h5"))
++ap.add_argument("--model_folder", default="weights_cave_x8/")
++ap.add_argument("--epochs", type=int, default=1000)
++ap.add_argument("--ckpt_step", type=int, default=50)
++ap.add_argument("--batch_size", type=int, default=32)
++ap.add_argument("--lr", type=float, default=1e-4)
++ap.add_argument("--smoke", type=int, default=0, help="if >0, run only N iters of 1 epoch and exit")
++args = ap.parse_args()
++
++model_folder = args.model_folder
++os.makedirs(model_folder, exist_ok=True)
++
++model = KNLNet().cuda()
++PLoss = nn.L1Loss().cuda()
++optimizer = optim.Adam(model.parameters(), lr=args.lr, weight_decay=0)
++lr_scheduler = torch.optim.lr_scheduler.StepLR(optimizer=optimizer, step_size=200, gamma=0.1)
++writer = SummaryWriter(os.path.join("train_logs", model_folder))
++
++def save_checkpoint(model, epoch):
++    out = os.path.join(model_folder, "{}.pth".format(epoch))
++    torch.save({"net": model.state_dict(), "optimizer": optimizer.state_dict(),
++                "epoch": epoch, "lr": args.lr}, out)
++    print("Checkpoint saved to {}".format(out), flush=True)
++
++def train(training_data_loader, validate_data_loader, start_epoch=0):
++    print("Start training...", flush=True)
++    time_s = time.time()
++    for epoch in range(start_epoch, args.epochs, 1):
++        epoch += 1
++        epoch_train_loss = []
++        model.train()
++        for iteration, batch in enumerate(training_data_loader, 1):
++            GT, LRHSI, HRMSI = batch[0].cuda(), batch[1].cuda(), batch[2].cuda()
++            optimizer.zero_grad()
++            output_HRHSI = model(LRHSI, HRMSI)
++            loss = PLoss(output_HRHSI, GT)
++            epoch_train_loss.append(loss.item())
++            if torch.isfinite(loss):
++                loss.backward()
++                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
++                optimizer.step()
++            else:
++                optimizer.zero_grad()
++            if iteration % 10 == 0:
++                print("===> Epoch[{}]({}/{}): Loss: {:.6f}".format(epoch, iteration, len(training_data_loader), loss.item()), flush=True)
++            if args.smoke and iteration >= args.smoke:
++                print("SMOKE_OK last_loss={:.6f}".format(loss.item()), flush=True); return
++        lr_scheduler.step()
++        t_loss = np.nanmean(np.array(epoch_train_loss))
++        writer.add_scalar("mse_loss/t_loss", t_loss, epoch)
++        print("Epoch: {}/{} training loss: {:.7f}  lr: {:.2e}  elapsed: {:.1f}s".format(
++            epoch, args.epochs, t_loss, optimizer.param_groups[0]["lr"], time.time()-time_s), flush=True)
++        if epoch % args.ckpt_step == 0:
++            save_checkpoint(model, epoch)
++        if epoch % 50 == 0:
++            model.eval(); epoch_val_loss = []
++            with torch.no_grad():
++                for _, batch in enumerate(validate_data_loader, 1):
++                    GT, LRHSI, HRMSI = batch[0].cuda(), batch[1].cuda(), batch[2].cuda()
++                    out = model(LRHSI, HRMSI)
++                    epoch_val_loss.append(PLoss(out, GT).item())
++            v_loss = np.nanmean(np.array(epoch_val_loss))
++            writer.add_scalar("val/loss", v_loss, epoch)
++            print("             validate loss: {:.7f}".format(v_loss), flush=True)
++    writer.close()
++
++if __name__ == "__main__":
++    print("cuda", torch.cuda.is_available(), torch.cuda.get_device_name(0), "ndev", torch.cuda.device_count(), flush=True)
++    train_set = DatasetFromHdf5(args.train_h5)
++    print("train samples", len(train_set), flush=True)
++    training_data_loader = DataLoader(dataset=train_set, num_workers=4, batch_size=args.batch_size,
++                                      shuffle=True, pin_memory=True, drop_last=True)
++    validate_set = DatasetFromHdf5(args.val_h5)
++    print("val samples", len(validate_set), flush=True)
++    validate_data_loader = DataLoader(dataset=validate_set, num_workers=4, batch_size=args.batch_size,
++                                      shuffle=False, pin_memory=True, drop_last=True)
++    train(training_data_loader, validate_data_loader)
+diff --git a/train_harvard_x4.py b/train_harvard_x4.py
+new file mode 100644
+index 0000000..b3f17ed
+--- /dev/null
++++ b/train_harvard_x4.py
+@@ -0,0 +1,96 @@
++import os, time, argparse
++import numpy as np
++import torch
++import torch.nn as nn
++import torch.optim as optim
++import torch.backends.cudnn as cudnn
++from torch.utils.data import DataLoader
++from torch.utils.tensorboard import SummaryWriter
++
++from data import DatasetFromHdf5
++from model import KNLNet
++
++SEED = 1
++torch.manual_seed(SEED); torch.cuda.manual_seed(SEED); torch.cuda.manual_seed_all(SEED)
++cudnn.benchmark = True; cudnn.deterministic = True
++
++ap = argparse.ArgumentParser()
++DATA = "data/Harvard_x4"
++ap.add_argument("--train_h5", default=os.path.join(DATA, "train_harvard(with_up)x4.h5"))
++ap.add_argument("--val_h5",   default=os.path.join(DATA, "validation_harvard(with_up)x4.h5"))
++ap.add_argument("--model_folder", default="weights_harvard_x4/")
++ap.add_argument("--epochs", type=int, default=1000)
++ap.add_argument("--ckpt_step", type=int, default=50)
++ap.add_argument("--batch_size", type=int, default=32)
++ap.add_argument("--lr", type=float, default=1e-4)
++ap.add_argument("--smoke", type=int, default=0, help="if >0, run only N iters of 1 epoch and exit")
++args = ap.parse_args()
++
++model_folder = args.model_folder
++os.makedirs(model_folder, exist_ok=True)
++
++model = KNLNet().cuda()
++PLoss = nn.L1Loss().cuda()
++optimizer = optim.Adam(model.parameters(), lr=args.lr, weight_decay=0)
++lr_scheduler = torch.optim.lr_scheduler.StepLR(optimizer=optimizer, step_size=200, gamma=0.1)
++writer = SummaryWriter(os.path.join("train_logs", model_folder))
++
++def save_checkpoint(model, epoch):
++    out = os.path.join(model_folder, "{}.pth".format(epoch))
++    torch.save({"net": model.state_dict(), "optimizer": optimizer.state_dict(),
++                "epoch": epoch, "lr": args.lr}, out)
++    print("Checkpoint saved to {}".format(out), flush=True)
++
++def train(training_data_loader, validate_data_loader, start_epoch=0):
++    print("Start training...", flush=True)
++    time_s = time.time()
++    for epoch in range(start_epoch, args.epochs, 1):
++        epoch += 1
++        epoch_train_loss = []
++        model.train()
++        for iteration, batch in enumerate(training_data_loader, 1):
++            GT, LRHSI, HRMSI = batch[0].cuda(), batch[1].cuda(), batch[2].cuda()
++            optimizer.zero_grad()
++            output_HRHSI = model(LRHSI, HRMSI)
++            loss = PLoss(output_HRHSI, GT)
++            epoch_train_loss.append(loss.item())
++            if torch.isfinite(loss):
++                loss.backward()
++                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
++                optimizer.step()
++            else:
++                optimizer.zero_grad()
++            if iteration % 10 == 0:
++                print("===> Epoch[{}]({}/{}): Loss: {:.6f}".format(epoch, iteration, len(training_data_loader), loss.item()), flush=True)
++            if args.smoke and iteration >= args.smoke:
++                print("SMOKE_OK last_loss={:.6f}".format(loss.item()), flush=True); return
++        lr_scheduler.step()
++        t_loss = np.nanmean(np.array(epoch_train_loss))
++        writer.add_scalar("mse_loss/t_loss", t_loss, epoch)
++        print("Epoch: {}/{} training loss: {:.7f}  lr: {:.2e}  elapsed: {:.1f}s".format(
++            epoch, args.epochs, t_loss, optimizer.param_groups[0]["lr"], time.time()-time_s), flush=True)
++        if epoch % args.ckpt_step == 0:
++            save_checkpoint(model, epoch)
++        if epoch % 50 == 0:
++            model.eval(); epoch_val_loss = []
++            with torch.no_grad():
++                for _, batch in enumerate(validate_data_loader, 1):
++                    GT, LRHSI, HRMSI = batch[0].cuda(), batch[1].cuda(), batch[2].cuda()
++                    out = model(LRHSI, HRMSI)
++                    epoch_val_loss.append(PLoss(out, GT).item())
++            v_loss = np.nanmean(np.array(epoch_val_loss))
++            writer.add_scalar("val/loss", v_loss, epoch)
++            print("             validate loss: {:.7f}".format(v_loss), flush=True)
++    writer.close()
++
++if __name__ == "__main__":
++    print("cuda", torch.cuda.is_available(), torch.cuda.get_device_name(0), "ndev", torch.cuda.device_count(), flush=True)
++    train_set = DatasetFromHdf5(args.train_h5)
++    print("train samples", len(train_set), flush=True)
++    training_data_loader = DataLoader(dataset=train_set, num_workers=4, batch_size=args.batch_size,
++                                      shuffle=True, pin_memory=True, drop_last=True)
++    validate_set = DatasetFromHdf5(args.val_h5)
++    print("val samples", len(validate_set), flush=True)
++    validate_data_loader = DataLoader(dataset=validate_set, num_workers=4, batch_size=args.batch_size,
++                                      shuffle=False, pin_memory=True, drop_last=True)
++    train(training_data_loader, validate_data_loader)
+diff --git a/train_harvard_x8.py b/train_harvard_x8.py
+new file mode 100644
+index 0000000..25ac2e4
+--- /dev/null
++++ b/train_harvard_x8.py
+@@ -0,0 +1,96 @@
++import os, time, argparse
++import numpy as np
++import torch
++import torch.nn as nn
++import torch.optim as optim
++import torch.backends.cudnn as cudnn
++from torch.utils.data import DataLoader
++from torch.utils.tensorboard import SummaryWriter
++
++from data import DatasetFromHdf5
++from model import KNLNet
++
++SEED = 1
++torch.manual_seed(SEED); torch.cuda.manual_seed(SEED); torch.cuda.manual_seed_all(SEED)
++cudnn.benchmark = True; cudnn.deterministic = True
++
++ap = argparse.ArgumentParser()
++DATA = "data/Harvard_x8"
++ap.add_argument("--train_h5", default=os.path.join(DATA, "train_harvard(with_up)x8.h5"))
++ap.add_argument("--val_h5",   default=os.path.join(DATA, "validation_harvard(with_up)x8.h5"))
++ap.add_argument("--model_folder", default="weights_harvard_x8/")
++ap.add_argument("--epochs", type=int, default=1000)
++ap.add_argument("--ckpt_step", type=int, default=50)
++ap.add_argument("--batch_size", type=int, default=32)
++ap.add_argument("--lr", type=float, default=1e-4)
++ap.add_argument("--smoke", type=int, default=0, help="if >0, run only N iters of 1 epoch and exit")
++args = ap.parse_args()
++
++model_folder = args.model_folder
++os.makedirs(model_folder, exist_ok=True)
++
++model = KNLNet().cuda()
++PLoss = nn.L1Loss().cuda()
++optimizer = optim.Adam(model.parameters(), lr=args.lr, weight_decay=0)
++lr_scheduler = torch.optim.lr_scheduler.StepLR(optimizer=optimizer, step_size=200, gamma=0.1)
++writer = SummaryWriter(os.path.join("train_logs", model_folder))
++
++def save_checkpoint(model, epoch):
++    out = os.path.join(model_folder, "{}.pth".format(epoch))
++    torch.save({"net": model.state_dict(), "optimizer": optimizer.state_dict(),
++                "epoch": epoch, "lr": args.lr}, out)
++    print("Checkpoint saved to {}".format(out), flush=True)
++
++def train(training_data_loader, validate_data_loader, start_epoch=0):
++    print("Start training...", flush=True)
++    time_s = time.time()
++    for epoch in range(start_epoch, args.epochs, 1):
++        epoch += 1
++        epoch_train_loss = []
++        model.train()
++        for iteration, batch in enumerate(training_data_loader, 1):
++            GT, LRHSI, HRMSI = batch[0].cuda(), batch[1].cuda(), batch[2].cuda()
++            optimizer.zero_grad()
++            output_HRHSI = model(LRHSI, HRMSI)
++            loss = PLoss(output_HRHSI, GT)
++            epoch_train_loss.append(loss.item())
++            if torch.isfinite(loss):
++                loss.backward()
++                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
++                optimizer.step()
++            else:
++                optimizer.zero_grad()
++            if iteration % 10 == 0:
++                print("===> Epoch[{}]({}/{}): Loss: {:.6f}".format(epoch, iteration, len(training_data_loader), loss.item()), flush=True)
++            if args.smoke and iteration >= args.smoke:
++                print("SMOKE_OK last_loss={:.6f}".format(loss.item()), flush=True); return
++        lr_scheduler.step()
++        t_loss = np.nanmean(np.array(epoch_train_loss))
++        writer.add_scalar("mse_loss/t_loss", t_loss, epoch)
++        print("Epoch: {}/{} training loss: {:.7f}  lr: {:.2e}  elapsed: {:.1f}s".format(
++            epoch, args.epochs, t_loss, optimizer.param_groups[0]["lr"], time.time()-time_s), flush=True)
++        if epoch % args.ckpt_step == 0:
++            save_checkpoint(model, epoch)
++        if epoch % 50 == 0:
++            model.eval(); epoch_val_loss = []
++            with torch.no_grad():
++                for _, batch in enumerate(validate_data_loader, 1):
++                    GT, LRHSI, HRMSI = batch[0].cuda(), batch[1].cuda(), batch[2].cuda()
++                    out = model(LRHSI, HRMSI)
++                    epoch_val_loss.append(PLoss(out, GT).item())
++            v_loss = np.nanmean(np.array(epoch_val_loss))
++            writer.add_scalar("val/loss", v_loss, epoch)
++            print("             validate loss: {:.7f}".format(v_loss), flush=True)
++    writer.close()
++
++if __name__ == "__main__":
++    print("cuda", torch.cuda.is_available(), torch.cuda.get_device_name(0), "ndev", torch.cuda.device_count(), flush=True)
++    train_set = DatasetFromHdf5(args.train_h5)
++    print("train samples", len(train_set), flush=True)
++    training_data_loader = DataLoader(dataset=train_set, num_workers=4, batch_size=args.batch_size,
++                                      shuffle=True, pin_memory=True, drop_last=True)
++    validate_set = DatasetFromHdf5(args.val_h5)
++    print("val samples", len(validate_set), flush=True)
++    validate_data_loader = DataLoader(dataset=validate_set, num_workers=4, batch_size=args.batch_size,
++                                      shuffle=False, pin_memory=True, drop_last=True)
++    train(training_data_loader, validate_data_loader)

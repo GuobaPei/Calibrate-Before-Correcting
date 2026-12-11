@@ -6,7 +6,7 @@ therefore needs only one thing from a backbone -- a callable
 
     forward(msi, lr_hsi) -> (1, C, H, W) prediction in [0, 1]
 
-Two backends ship here:
+Three backends ship here:
 
 ``bicubic``     a weight-free reference backbone. It needs no checkpoint and
                 no downloads, so the entire pipeline (calibration,
@@ -15,15 +15,15 @@ Two backends ship here:
                 correction mechanism at work; its absolute numbers are of
                 course far below the trained rows in the paper.
 
+``baseline``    one of the released checkpoints of the paper's nine
+                backbones (``backbone.weights``), rebuilt from its own code
+                (``backbone.repo``) by ``baselines/adapters.py``. This is how
+                the trained rows are reproduced; baselines/README.md lists
+                every checkpoint and how to obtain the upstream code.
+
 ``checkpoint``  loads a TorchScript module or a pickled ``nn.Module`` from
                 ``backbone.path`` and calls it as ``model(msi, lr_hsi)``.
-                This is how the trained rows are reproduced.
-
-Trained weights are not redistributed here: the competitor architectures and
-their checkpoints belong to their original authors and are obtained from the
-repositories cited in the paper; our own trained checkpoints are far larger
-than a supplementary upload permits. README.md lists exactly which
-checkpoint produces which row.
+                Use it for a network of your own.
 """
 
 from __future__ import annotations
@@ -69,8 +69,8 @@ class CheckpointBackbone:
         if not os.path.exists(path):
             raise FileNotFoundError(
                 f"backbone checkpoint not found: {path}\n"
-                "See README.md section 'Checkpoints' for which checkpoint "
-                "corresponds to which table row."
+                "For the paper's backbones use backbone.kind='baseline' "
+                "with a released checkpoint; see baselines/README.md."
             )
         self.scale = int(scale)
         self.msi_first = bool(msi_first)
@@ -90,7 +90,35 @@ class CheckpointBackbone:
     __call__ = forward
 
 
-REGISTRY = {"bicubic": BicubicBackbone, "checkpoint": CheckpointBackbone}
+class BaselineBackbone:
+    """A released checkpoint, rebuilt by baselines/adapters.py."""
+
+    name = "baseline"
+    requires_weights = True
+
+    def __init__(self, scale: int, weights: str | None = None, repo: str | None = None,
+                 device="cpu", **_):
+        import os
+        if not weights or not os.path.exists(weights):
+            raise FileNotFoundError(
+                f"backbone.weights not found: {weights!r}; download it from the "
+                "Releases page (baselines/README.md lists every file)")
+        from baselines.adapters import build
+        self._fwd, e = build(weights, repo=repo, device=device)
+        if int(e["bench"][-1]) != int(scale):
+            raise ValueError(f"{e['file']} was trained for {e['bench']}, "
+                             f"but the config is x{scale}")
+        self.name = e["file"]
+
+    @torch.no_grad()
+    def forward(self, msi: torch.Tensor, lr_hsi: torch.Tensor) -> torch.Tensor:
+        return self._fwd(msi, lr_hsi).clamp(0.0, 1.0)
+
+    __call__ = forward
+
+
+REGISTRY = {"bicubic": BicubicBackbone, "baseline": BaselineBackbone,
+            "checkpoint": CheckpointBackbone}
 
 
 def build_backbone(cfg, device="cpu"):
