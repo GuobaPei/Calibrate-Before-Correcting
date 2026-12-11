@@ -4,3 +4,5 @@ __pycache__/
 runs/
 data/
 .DS_Store
+weights/
+third_party/

@@ -12,7 +12,7 @@ degradation:
   family: gaussian
   sigma: 2.0
 data:
-  path: ../data/cave_x4/test_cave_x4.h5
+  path: '../data/cave_x4/test_cave(with_up)x4.h5'
   regenerate: true
   limit: null
 backbone:

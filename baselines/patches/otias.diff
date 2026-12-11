@@ -1,0 +1,1414 @@
+diff --git a/model/otias.py b/model/otias.py
+index 9a4ab26..29bdfb5 100644
+--- a/model/otias.py
++++ b/model/otias.py
+@@ -1,5 +1,4 @@
+ from fvcore.nn import FlopCountAnalysis, flop_count_table
+-import __init__
+ import torch
+ import cv2
+ import numpy as np
+@@ -7,7 +6,10 @@ import torch.nn as nn
+ import torch.nn.functional as F
+ from einops import rearrange, repeat
+ from timm.models.layers import DropPath, to_2tuple, trunc_normal_
+-from edsr import make_edsr_baseline, make_coord
++try:
++    from .edsr import make_edsr_baseline, make_coord
++except ImportError:
++    from edsr import make_edsr_baseline, make_coord
+ from thop import profile
+ # from UDL.pansharpening.common.evaluate import analysis_accu
+ # from UDL.Basis.criterion_metrics import *
+@@ -71,7 +73,7 @@ class otias_c_x4(nn.Module):
+ 
+         # LR centers' coords
+         feat_coord = make_coord((h, w), flatten=False).to(feat.device).permute(2, 0, 1).unsqueeze(0).expand(b, 2, h,
+-                                                                                                            w).cuda()
++                                                                                                            w)
+ 
+         hr_guide_sample = F.grid_sample(hr_guide, coord.flip(-1).unsqueeze(1), mode='nearest', align_corners=False)[:, :, 0,
+                      :].permute(0, 2, 1)  # [B, N, C]
+@@ -129,7 +131,7 @@ class otias_c_x4(nn.Module):
+ 
+         # LR centers' coords
+         feat_coord = make_coord((h, w), flatten=False).to(feat.device).permute(2, 0, 1).unsqueeze(0).expand(b, 2, h,
+-                                                                                                            w).cuda()
++                                                                                                            w)
+ 
+         hr_guide_sample = F.grid_sample(hr_guide, coord.flip(-1).unsqueeze(1), mode='nearest', align_corners=False)[:, :, 0,
+                      :].permute(0, 2, 1)  # [B, N, C]
+@@ -178,8 +180,8 @@ class otias_c_x4(nn.Module):
+     def forward(self, HR_MSI, lms, LR_HSI):
+ 
+         _, _, H, W = HR_MSI.shape
+-        coord_32 = make_coord([H // 2, W // 2]).cuda()
+-        coord_64 = make_coord([H, W]).cuda()
++        coord_32 = make_coord([H // 2, W // 2]).to(HR_MSI.device)
++        coord_64 = make_coord([H, W]).to(HR_MSI.device)
+         # coord_128 = make_coord([H, W]).cuda()
+ 
+         feat = torch.cat([HR_MSI, lms], dim=1)
+@@ -1024,4 +1026,3 @@ if __name__ == '__main__':
+     print(T[0].shape)
+     print(flop_count_table(FlopCountAnalysis(model, (hr, lms, lr))))
+     ### 2.99M                 | 8.722G ###
+-
+diff --git a/tools/lso_cave_dataset.py b/tools/lso_cave_dataset.py
+new file mode 100644
+index 0000000..3e63946
+--- /dev/null
++++ b/tools/lso_cave_dataset.py
+@@ -0,0 +1,83 @@
++import os
++
++import h5py
++import numpy as np
++import torch
++from torch.utils.data import Dataset
++
++try:
++    from .lso_gauss_regen import regen_enabled, regen_from_gt
++except ImportError:
++    from lso_gauss_regen import regen_enabled, regen_from_gt
++
++
++class LsoCaveX4Dataset(Dataset):
++    """LSO CAVE x4 H5 adapter for OTIAS.
++
++    Returns tensors in OTIAS' original order:
++    HR RGB guide, LR HSI, bicubic-up HSI, HR HSI target.
++    """
++
++    required_keys = ("RGB", "LRHSI", "HSI_up", "GT")
++
++    def __init__(self, file_path, max_samples=None):
++        self.file_path = os.path.abspath(file_path)
++        self.max_samples = max_samples
++        self._h5 = None
++
++        with h5py.File(self.file_path, "r") as h5:
++            missing = [key for key in self.required_keys if key not in h5]
++            if missing:
++                raise KeyError(f"{self.file_path} missing keys: {missing}")
++
++            self.shapes = {key: tuple(h5[key].shape) for key in self.required_keys}
++            n = self.shapes["GT"][0]
++            if self.shapes["RGB"][0] != n or self.shapes["LRHSI"][0] != n or self.shapes["HSI_up"][0] != n:
++                raise ValueError(f"Key sample counts differ in {self.file_path}: {self.shapes}")
++
++            if self.shapes["GT"][1] != 31 or self.shapes["HSI_up"][1] != 31 or self.shapes["LRHSI"][1] != 31:
++                raise ValueError(f"Expected 31-band HSI tensors, got {self.shapes}")
++            if self.shapes["RGB"][1] != 3:
++                raise ValueError(f"Expected 3-channel RGB guide, got {self.shapes['RGB']}")
++
++            self.length = n if max_samples is None else min(int(max_samples), n)
++
++        # --- LSO gaussian-protocol regen (env LSO_REGENERATE_LRHSI=1) ---
++        # x4 stored LRHSI/HSI_up are BICUBIC; regenerate the authoritative LSO
++        # gaussian LR (+ bicubic-up) from GT so numbers match the LSO table.
++        self._regen = regen_enabled()
++        self._lr_g = None
++        self._up_g = None
++        if self._regen:
++            import h5py as _h5
++            with _h5.File(self.file_path, "r") as _f:
++                gt_all = _f["GT"][: self.length]
++                lr_h = _f["LRHSI"].shape[-1]
++            sf = int(round(self.shapes["GT"][-1] / lr_h))
++            self._lr_g, self._up_g = regen_from_gt(gt_all, sf, tag=os.path.basename(self.file_path))
++
++    def _file(self):
++        if self._h5 is None:
++            self._h5 = h5py.File(self.file_path, "r")
++        return self._h5
++
++    def __len__(self):
++        return self.length
++
++    def __getitem__(self, index):
++        h5 = self._file()
++        rgb = torch.from_numpy(np.asarray(h5["RGB"][index], dtype=np.float32))
++        gt = torch.from_numpy(np.asarray(h5["GT"][index], dtype=np.float32))
++        if self._regen:
++            lrhsi = self._lr_g[index]
++            hsi_up = self._up_g[index]
++        else:
++            lrhsi = torch.from_numpy(np.asarray(h5["LRHSI"][index], dtype=np.float32))
++            hsi_up = torch.from_numpy(np.asarray(h5["HSI_up"][index], dtype=np.float32))
++        return rgb, lrhsi, hsi_up, gt
++
++    def __getstate__(self):
++        state = self.__dict__.copy()
++        state["_h5"] = None
++        return state
++
+diff --git a/tools/lso_gauss_regen.py b/tools/lso_gauss_regen.py
+new file mode 100644
+index 0000000..06739f6
+--- /dev/null
++++ b/tools/lso_gauss_regen.py
+@@ -0,0 +1,115 @@
++"""LSO gaussian LR regeneration shim (env-gated by LSO_REGENERATE_LRHSI=1).
++
++Drop-in helper so OTIAS / KNLNet can train on the *authoritative LSO gaussian*
++LR (sigma=0.5*sf, ksize=2*ceil(3*sigma)+1, circular-conv OTF, stride-sf decimate)
++instead of the stored bicubic LRHSI in the (with_up) h5 -- making numbers
++comparable to the LSO paper table. Byte-identical degradation to
++SpecSolver/data/LSO_H5_Dataset.py and lso/tools/dataset.py:H_z.
++
++x8 stored h5 LR is already gaussian, so this is only needed for x4. Gate it on
++the env LSO_REGENERATE_LRHSI=1 so the published x8 path stays untouched when off.
++
++COMPOSED non-linear degradation (paper universality experiment): when
++LSO_COMPLEX_DEGRAD=1 the OTF is the composed anisotropic-gaussian * motion-blur
++PSF (21x21, normalized) and a gamma `lr = lr.clamp_min(1e-6)**LSO_CX_GAMMA`
++(default 0.6) is applied to the LR before the bicubic up. Byte-identical to
++Efficient-MIF/task_datasets/HISR.py:_composed_otf + lso_regenerate_lr_and_up.
++"""
++import os
++import math
++import numpy as np
++import torch
++import cv2
++from scipy.signal import convolve2d as _cv
++import importlib.util as _ilu
++
++_PYPHER_PATH = os.environ["LSO_PYPHER"]
++_spec = _ilu.spec_from_file_location("lso_pypher", _PYPHER_PATH)
++_Pypher = _ilu.module_from_spec(_spec)
++_spec.loader.exec_module(_Pypher)
++
++
++def regen_enabled():
++    return os.environ.get("LSO_REGENERATE_LRHSI", "0") == "1"
++
++
++def _otf(sf, H, W):
++    sigma = 0.5 * float(sf)
++    ksize = 2 * int(np.ceil(3 * sigma)) + 1
++    psf = np.multiply(cv2.getGaussianKernel(ksize, sigma),
++                      (cv2.getGaussianKernel(ksize, sigma)).T)
++    fft_B = _Pypher.psf2otf(psf, [H, W])
++    Bc = torch.from_numpy(fft_B.copy()).to(torch.complex64)[None, None, ...]
++    return Bc, sigma, ksize
++
++
++def _composed_otf(sf, H, W):
++    """Composed complex PSF (anisotropic gaussian * motion blur) -> OTF, matches lso/tools/dataset.py."""
++    Kk = 21; cen = Kk // 2
++    ax = np.arange(Kk) - cen; xx, yy = np.meshgrid(ax, ax)
++    sx, sy, th = 3.0, 1.2, math.radians(30); c, sgn = math.cos(th), math.sin(th)
++    xr = c * xx + sgn * yy; yr = -sgn * xx + c * yy
++    ag = np.exp(-0.5 * ((xr / sx) ** 2 + (yr / sy) ** 2)); ag = ag / ag.sum()
++    mo = np.zeros((Kk, Kk)); L = 7; cm, sm = math.cos(math.radians(45)), math.sin(math.radians(45))
++    for t in np.linspace(-(L - 1) / 2, (L - 1) / 2, L * 4):
++        xi = int(round(cen + t * cm)); yi = int(round(cen + t * sm))
++        if 0 <= xi < Kk and 0 <= yi < Kk: mo[yi, xi] += 1.0
++    mo = mo / mo.sum(); psf = _cv(ag, mo, mode="same"); psf = psf / psf.sum()
++    fft_B = _Pypher.psf2otf(psf, [H, W])
++    Bc = torch.from_numpy(fft_B.copy()).to(torch.complex64)[None, None, ...]
++    print(f"[CX-DEGRAD] composed anisotropic(3.0,1.2,30)*motion(7,45) PSF, sf={sf}", flush=True)
++    return Bc, 0.0, Kk
++
++
++def _Hz(gt, sf, Bc):
++    """gt:(C,H,W) -> gaussian LR (C,H/sf,W/sf). Verbatim LSO H_z."""
++    z = gt.unsqueeze(0)
++    f = torch.fft.fft2(z, dim=(-2, -1))
++    Hz = torch.fft.ifft2(f * Bc, dim=(-2, -1))
++    x = Hz[:, :, 0::sf, 0::sf].real
++    return x.squeeze(0)
++
++
++def regen_lr_and_up(gt_np, tag=""):
++    """gt_np: (N,C,H,W) float32 numpy/array. sf inferred so LR is (N,C,H/sf,W/sf).
++
++    Returns (lr (N,C,h,w), up (N,C,H,W)) as float32 torch tensors.
++    `up` = bicubic upsample of the gaussian LR back to (H,W) -- the model's
++    "HSI_up" input. sf is taken as the integer making H/sf an integer and
++    matching the known x4 stored LR (H/4); we pass it explicitly via caller.
++    """
++    raise NotImplementedError  # callers use regen_from_gt with explicit sf
++
++
++def regen_from_gt(GT, sf, tag=""):
++    """GT: torch.FloatTensor (N,C,H,W). Returns (lr (N,C,h,w), up (N,C,H,W)).
++
++    LSO_COMPLEX_DEGRAD=1 -> composed PSF + gamma (LSO_CX_GAMMA, default 0.6),
++    applied to LR before the bicubic up. Matches EMIF lso_regenerate_lr_and_up.
++    """
++    if not torch.is_tensor(GT):
++        GT = torch.from_numpy(np.asarray(GT, dtype=np.float32)).float()
++    GT = GT.float()
++    N, C, H, W = GT.shape
++    _complex = os.environ.get("LSO_COMPLEX_DEGRAD", "0") == "1"
++    if _complex:
++        Bc, sigma, ksize = _composed_otf(sf, H, W)
++    else:
++        Bc, sigma, ksize = _otf(sf, H, W)
++    print(f"[LSO-DEGRAD] {tag} LSO_REGENERATE_LRHSI=1 complex={int(_complex)} sf={sf} sigma={sigma} "
++          f"ksize={ksize} GT={tuple(GT.shape)} -> regenerating LR + bicubic-up ...",
++          flush=True)
++    lr = torch.empty((N, C, H // sf, W // sf), dtype=torch.float32)
++    with torch.no_grad():
++        for i in range(N):
++            lr[i] = _Hz(GT[i], sf, Bc)
++            if i % 500 == 0 and i > 0:
++                print(f"[LSO-DEGRAD] {tag} {i}/{N}", flush=True)
++        if _complex:
++            gamma = float(os.environ.get("LSO_CX_GAMMA", "0.6"))
++            lr = lr.clamp_min(1e-6).pow(gamma)
++            print(f"[CX-DEGRAD] {tag} applied gamma={gamma} to LR (clamp_min 1e-6)", flush=True)
++        up = torch.nn.functional.interpolate(
++            lr, size=(H, W), mode='bicubic', align_corners=False)
++    print(f"[LSO-DEGRAD] {tag} done. LR={tuple(lr.shape)} UP={tuple(up.shape)}", flush=True)
++    return lr, up
+diff --git a/train.py b/train.py
+index 6e9e07d..29d38d9 100644
+--- a/train.py
++++ b/train.py
+@@ -30,15 +30,14 @@ def get_val_set(root_dir):
+     return DatasetFromHdf5(val_dir)
+ 
+ opt = args_parser.args_parser()
+-os.environ["CUDA_VISIBLE_DEVICES"] = "0"
+ print(opt)
+ 
+ def save_checkpoint(model, epoch, t, data):
+-    model_out_path = "checkpoints/{}_{}_{}/model_epoch_{}.pth.tar".format(opt.arch, data,t,epoch)
++    checkpoint_dir = "checkpoints/{}_{}_{}".format(opt.arch, data, t)
++    model_out_path = "{}/model_epoch_{}.pth.tar".format(checkpoint_dir, epoch)
+     state = {"epoch": epoch, "model": model}
+ 
+-    if not os.path.exists("checkpoints/{}_{}_{}".format(opt.arch, data,t,epoch)):
+-        os.makedirs("checkpoints/{}_{}_{}".format(opt.arch, data, t,epoch))
++    os.makedirs(checkpoint_dir, exist_ok=True)
+ 
+     torch.save(state, model_out_path)
+ 
+@@ -137,7 +136,6 @@ def main():
+ 
+ if __name__ == '__main__':
+     import os
+-    os.environ['CUDA_DEVICE_ORDER'] = "PCI_BUS_ID"
+-    os.environ["CUDA_VISIBLE_DIVICES"] = "0"
++    os.environ.setdefault('CUDA_DEVICE_ORDER', "PCI_BUS_ID")
+     set_random_seed(10)
+     main()
+diff --git a/train_lso_cave.py b/train_lso_cave.py
+new file mode 100644
+index 0000000..e73fb33
+--- /dev/null
++++ b/train_lso_cave.py
+@@ -0,0 +1,273 @@
++import argparse
++import json
++import os
++import random
++import time
++from pathlib import Path
++
++import numpy as np
++import torch
++import torch.nn as nn
++import torch.optim as optim
++from torch.utils.data import DataLoader
++
++from model.otias import otias_c_x4
++from tools.lso_cave_dataset import LsoCaveX4Dataset
++from tools.split import model_fuse_patchwise
++
++
++DEFAULT_ROOT = "data/cave_x4"
++
++
++def parse_args():
++    parser = argparse.ArgumentParser(description="Train OTIAS on LSO CAVE x4 HSI-SR data")
++    parser.add_argument("--data-root", default=DEFAULT_ROOT)
++    parser.add_argument("--train-file", default="train_cave(with_up)x4.h5")
++    parser.add_argument("--val-file", default="validation_cave(with_up)x4.h5")
++    parser.add_argument("--test-file", default="test_cave(with_up)x4.h5")
++    parser.add_argument("--output-dir", default="runs/lso_cave_x4_pilot")
++    parser.add_argument("--epochs", type=int, default=2)
++    parser.add_argument("--start-epoch", type=int, default=1)
++    parser.add_argument("--batch-size", type=int, default=16)
++    parser.add_argument("--val-batch-size", type=int, default=16)
++    parser.add_argument("--num-workers", type=int, default=2)
++    parser.add_argument("--lr", type=float, default=1e-4)
++    parser.add_argument("--weight-decay", type=float, default=1e-4)
++    parser.add_argument("--max-train-iters", type=int, default=0, help="0 means a full epoch")
++    parser.add_argument("--val-max-batches", type=int, default=20, help="0 means all validation batches")
++    parser.add_argument("--eval-test-samples", type=int, default=0)
++    parser.add_argument("--test-patch-size", type=int, default=64)
++    parser.add_argument("--test-stride", type=int, default=64)
++    parser.add_argument("--seed", type=int, default=10)
++    parser.add_argument("--resume", default="")
++    parser.add_argument("--save-every", type=int, default=0)
++    return parser.parse_args()
++
++
++def seed_everything(seed):
++    random.seed(seed)
++    np.random.seed(seed)
++    torch.manual_seed(seed)
++    torch.cuda.manual_seed_all(seed)
++
++
++def resolve_file(root, name):
++    path = Path(name)
++    if not path.is_absolute():
++        path = Path(root) / name
++    return path
++
++
++def count_parameters(model):
++    return sum(p.numel() for p in model.parameters() if p.requires_grad)
++
++
++def psnr_batch(pred, target, max_val=1.0):
++    mse = torch.mean((pred - target) ** 2, dim=(1, 2, 3)).clamp_min(1e-12)
++    return 20.0 * torch.log10(torch.tensor(max_val, device=pred.device)) - 10.0 * torch.log10(mse)
++
++
++def make_loader(dataset, batch_size, shuffle, num_workers):
++    return DataLoader(
++        dataset,
++        batch_size=batch_size,
++        shuffle=shuffle,
++        num_workers=num_workers,
++        pin_memory=torch.cuda.is_available(),
++        drop_last=False,
++    )
++
++
++def evaluate_patches(model, loader, criterion, device, max_batches=0):
++    model.eval()
++    total_loss = 0.0
++    total_psnr = 0.0
++    total_samples = 0
++
++    with torch.no_grad():
++        for batch_idx, batch in enumerate(loader, start=1):
++            rgb, lrhsi, hsi_up, gt = [x.to(device, non_blocking=True) for x in batch]
++            out = model(rgb, hsi_up, lrhsi)
++            loss = criterion(out, gt)
++            batch_size = gt.shape[0]
++            total_loss += loss.item() * batch_size
++            total_psnr += psnr_batch(out, gt).sum().item()
++            total_samples += batch_size
++            if max_batches and batch_idx >= max_batches:
++                break
++
++    model.train()
++    return {
++        "loss": total_loss / max(total_samples, 1),
++        "psnr": total_psnr / max(total_samples, 1),
++        "samples": total_samples,
++    }
++
++
++def evaluate_test_subset(model, dataset, device, max_samples, patch_size, stride):
++    if max_samples <= 0:
++        return None
++
++    model.eval()
++    total_psnr = 0.0
++    total_samples = min(max_samples, len(dataset))
++
++    with torch.no_grad():
++        for index in range(total_samples):
++            rgb, lrhsi, hsi_up, gt = dataset[index]
++            rgb = rgb.unsqueeze(0).to(device)
++            lrhsi = lrhsi.unsqueeze(0).to(device)
++            hsi_up = hsi_up.unsqueeze(0).to(device)
++            gt = gt.unsqueeze(0).to(device)
++            out = model_fuse_patchwise(
++                model,
++                rgb,
++                hsi_up,
++                lrhsi,
++                patch_size=patch_size,
++                stride=stride,
++                dim=31,
++                rate=4,
++            )
++            total_psnr += psnr_batch(out, gt).item()
++
++    model.train()
++    return {"psnr": total_psnr / max(total_samples, 1), "samples": total_samples}
++
++
++def save_checkpoint(path, model, optimizer, epoch, args, param_count):
++    path.parent.mkdir(parents=True, exist_ok=True)
++    torch.save(
++        {
++            "epoch": epoch,
++            "state_dict": model.state_dict(),
++            "model_state_dict": model.state_dict(),
++            "optimizer_state_dict": optimizer.state_dict(),
++            "args": vars(args),
++            "param_count": param_count,
++        },
++        path,
++    )
++
++
++def main():
++    args = parse_args()
++    seed_everything(args.seed)
++
++    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
++    output_dir = Path(args.output_dir)
++    output_dir.mkdir(parents=True, exist_ok=True)
++
++    train_path = resolve_file(args.data_root, args.train_file)
++    val_path = resolve_file(args.data_root, args.val_file)
++    test_path = resolve_file(args.data_root, args.test_file)
++
++    train_set = LsoCaveX4Dataset(train_path)
++    val_set = LsoCaveX4Dataset(val_path)
++    train_loader = make_loader(train_set, args.batch_size, True, args.num_workers)
++    val_loader = make_loader(val_set, args.val_batch_size, False, args.num_workers)
++
++    model = otias_c_x4(n_select_bands=3, n_bands=31, feat_dim=128, guide_dim=128, sz=64).to(device)
++    criterion = nn.L1Loss().to(device)
++    optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
++    param_count = count_parameters(model)
++
++    if args.resume:
++        checkpoint = torch.load(args.resume, map_location=device)
++        state_dict = checkpoint.get("model_state_dict", checkpoint.get("state_dict"))
++        model.load_state_dict(state_dict)
++        if "optimizer_state_dict" in checkpoint:
++            optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
++
++    run_config = {
++        "device": str(device),
++        "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES", ""),
++        "train_path": str(train_path),
++        "val_path": str(val_path),
++        "test_path": str(test_path),
++        "train_shapes": train_set.shapes,
++        "val_shapes": val_set.shapes,
++        "param_count": param_count,
++        "args": vars(args),
++    }
++    (output_dir / "run_config.json").write_text(json.dumps(run_config, indent=2), encoding="utf-8")
++
++    print(json.dumps(run_config, indent=2), flush=True)
++    print(f"PARAM_COUNT trainable={param_count} total_million={param_count / 1e6:.3f}", flush=True)
++
++    all_losses = []
++    start_time = time.time()
++    model.train()
++
++    for epoch in range(args.start_epoch, args.start_epoch + args.epochs):
++        epoch_loss = 0.0
++        epoch_samples = 0
++        epoch_steps = 0
++
++        for iteration, batch in enumerate(train_loader, start=1):
++            rgb, lrhsi, hsi_up, gt = [x.to(device, non_blocking=True) for x in batch]
++            out = model(rgb, hsi_up, lrhsi)
++            loss = criterion(out, gt)
++
++            optimizer.zero_grad(set_to_none=True)
++            loss.backward()
++            optimizer.step()
++
++            batch_size = gt.shape[0]
++            epoch_loss += loss.item() * batch_size
++            epoch_samples += batch_size
++            epoch_steps += 1
++            all_losses.append(loss.item())
++
++            if iteration == 1 or iteration % 10 == 0:
++                print(
++                    f"TRAIN epoch={epoch} iter={iteration}/{len(train_loader)} "
++                    f"loss={loss.item():.8f}",
++                    flush=True,
++                )
++
++            if args.max_train_iters and iteration >= args.max_train_iters:
++                break
++
++        avg_train = epoch_loss / max(epoch_samples, 1)
++        val_metrics = evaluate_patches(model, val_loader, criterion, device, args.val_max_batches)
++        elapsed = time.time() - start_time
++        print(
++            f"EPOCH_SUMMARY epoch={epoch} train_l1={avg_train:.8f} "
++            f"val_l1={val_metrics['loss']:.8f} val_psnr={val_metrics['psnr']:.4f} "
++            f"val_samples={val_metrics['samples']} steps={epoch_steps} elapsed_sec={elapsed:.1f}",
++            flush=True,
++        )
++
++        save_checkpoint(output_dir / "last.pth.tar", model, optimizer, epoch, args, param_count)
++        if args.save_every and epoch % args.save_every == 0:
++            save_checkpoint(output_dir / f"epoch_{epoch}.pth.tar", model, optimizer, epoch, args, param_count)
++
++    if all_losses:
++        print(
++            f"PILOT_LOSS_TREND first={all_losses[0]:.8f} "
++            f"last={all_losses[-1]:.8f} min={min(all_losses):.8f}",
++            flush=True,
++        )
++
++    if args.eval_test_samples:
++        test_set = LsoCaveX4Dataset(test_path, max_samples=args.eval_test_samples)
++        test_metrics = evaluate_test_subset(
++            model,
++            test_set,
++            device,
++            args.eval_test_samples,
++            args.test_patch_size,
++            args.test_stride,
++        )
++        print(
++            f"TEST_SUBSET test_psnr={test_metrics['psnr']:.4f} "
++            f"test_samples={test_metrics['samples']} patch={args.test_patch_size} stride={args.test_stride}",
++            flush=True,
++        )
++
++
++if __name__ == "__main__":
++    os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
++    main()
++
+diff --git a/train_lso_cave_x8.py b/train_lso_cave_x8.py
+new file mode 100644
+index 0000000..f05867e
+--- /dev/null
++++ b/train_lso_cave_x8.py
+@@ -0,0 +1,273 @@
++import argparse
++import json
++import os
++import random
++import time
++from pathlib import Path
++
++import numpy as np
++import torch
++import torch.nn as nn
++import torch.optim as optim
++from torch.utils.data import DataLoader
++
++from model.otias import otias_c_x8
++from tools.lso_cave_dataset import LsoCaveX4Dataset
++from tools.split import model_fuse_patchwise
++
++
++DEFAULT_ROOT = "data/cave_x8"
++
++
++def parse_args():
++    parser = argparse.ArgumentParser(description="Train OTIAS on LSO CAVE x8 HSI-SR data (LSO gaussian degradation)")
++    parser.add_argument("--data-root", default=DEFAULT_ROOT)
++    parser.add_argument("--train-file", default="train_cave(with_up)x8.h5")
++    parser.add_argument("--val-file", default="validation_cave(with_up)x8.h5")
++    parser.add_argument("--test-file", default="test_cave(with_up)x8.h5")
++    parser.add_argument("--output-dir", default="runs/lso_cave_x8_full")
++    parser.add_argument("--epochs", type=int, default=2)
++    parser.add_argument("--start-epoch", type=int, default=1)
++    parser.add_argument("--batch-size", type=int, default=16)
++    parser.add_argument("--val-batch-size", type=int, default=16)
++    parser.add_argument("--num-workers", type=int, default=2)
++    parser.add_argument("--lr", type=float, default=1e-4)
++    parser.add_argument("--weight-decay", type=float, default=1e-4)
++    parser.add_argument("--max-train-iters", type=int, default=0, help="0 means a full epoch")
++    parser.add_argument("--val-max-batches", type=int, default=20, help="0 means all validation batches")
++    parser.add_argument("--eval-test-samples", type=int, default=0)
++    parser.add_argument("--test-patch-size", type=int, default=64)
++    parser.add_argument("--test-stride", type=int, default=64)
++    parser.add_argument("--seed", type=int, default=10)
++    parser.add_argument("--resume", default="")
++    parser.add_argument("--save-every", type=int, default=0)
++    return parser.parse_args()
++
++
++def seed_everything(seed):
++    random.seed(seed)
++    np.random.seed(seed)
++    torch.manual_seed(seed)
++    torch.cuda.manual_seed_all(seed)
++
++
++def resolve_file(root, name):
++    path = Path(name)
++    if not path.is_absolute():
++        path = Path(root) / name
++    return path
++
++
++def count_parameters(model):
++    return sum(p.numel() for p in model.parameters() if p.requires_grad)
++
++
++def psnr_batch(pred, target, max_val=1.0):
++    mse = torch.mean((pred - target) ** 2, dim=(1, 2, 3)).clamp_min(1e-12)
++    return 20.0 * torch.log10(torch.tensor(max_val, device=pred.device)) - 10.0 * torch.log10(mse)
++
++
++def make_loader(dataset, batch_size, shuffle, num_workers):
++    return DataLoader(
++        dataset,
++        batch_size=batch_size,
++        shuffle=shuffle,
++        num_workers=num_workers,
++        pin_memory=torch.cuda.is_available(),
++        drop_last=False,
++    )
++
++
++def evaluate_patches(model, loader, criterion, device, max_batches=0):
++    model.eval()
++    total_loss = 0.0
++    total_psnr = 0.0
++    total_samples = 0
++
++    with torch.no_grad():
++        for batch_idx, batch in enumerate(loader, start=1):
++            rgb, lrhsi, hsi_up, gt = [x.to(device, non_blocking=True) for x in batch]
++            out = model(rgb, hsi_up, lrhsi)
++            loss = criterion(out, gt)
++            batch_size = gt.shape[0]
++            total_loss += loss.item() * batch_size
++            total_psnr += psnr_batch(out, gt).sum().item()
++            total_samples += batch_size
++            if max_batches and batch_idx >= max_batches:
++                break
++
++    model.train()
++    return {
++        "loss": total_loss / max(total_samples, 1),
++        "psnr": total_psnr / max(total_samples, 1),
++        "samples": total_samples,
++    }
++
++
++def evaluate_test_subset(model, dataset, device, max_samples, patch_size, stride):
++    if max_samples <= 0:
++        return None
++
++    model.eval()
++    total_psnr = 0.0
++    total_samples = min(max_samples, len(dataset))
++
++    with torch.no_grad():
++        for index in range(total_samples):
++            rgb, lrhsi, hsi_up, gt = dataset[index]
++            rgb = rgb.unsqueeze(0).to(device)
++            lrhsi = lrhsi.unsqueeze(0).to(device)
++            hsi_up = hsi_up.unsqueeze(0).to(device)
++            gt = gt.unsqueeze(0).to(device)
++            out = model_fuse_patchwise(
++                model,
++                rgb,
++                hsi_up,
++                lrhsi,
++                patch_size=patch_size,
++                stride=stride,
++                dim=31,
++                rate=8,
++            )
++            total_psnr += psnr_batch(out, gt).item()
++
++    model.train()
++    return {"psnr": total_psnr / max(total_samples, 1), "samples": total_samples}
++
++
++def save_checkpoint(path, model, optimizer, epoch, args, param_count):
++    path.parent.mkdir(parents=True, exist_ok=True)
++    torch.save(
++        {
++            "epoch": epoch,
++            "state_dict": model.state_dict(),
++            "model_state_dict": model.state_dict(),
++            "optimizer_state_dict": optimizer.state_dict(),
++            "args": vars(args),
++            "param_count": param_count,
++        },
++        path,
++    )
++
++
++def main():
++    args = parse_args()
++    seed_everything(args.seed)
++
++    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
++    output_dir = Path(args.output_dir)
++    output_dir.mkdir(parents=True, exist_ok=True)
++
++    train_path = resolve_file(args.data_root, args.train_file)
++    val_path = resolve_file(args.data_root, args.val_file)
++    test_path = resolve_file(args.data_root, args.test_file)
++
++    train_set = LsoCaveX4Dataset(train_path)
++    val_set = LsoCaveX4Dataset(val_path)
++    train_loader = make_loader(train_set, args.batch_size, True, args.num_workers)
++    val_loader = make_loader(val_set, args.val_batch_size, False, args.num_workers)
++
++    model = otias_c_x8(n_select_bands=3, n_bands=31, feat_dim=128, guide_dim=128, sz=64).to(device)
++    criterion = nn.L1Loss().to(device)
++    optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
++    param_count = count_parameters(model)
++
++    if args.resume:
++        checkpoint = torch.load(args.resume, map_location=device)
++        state_dict = checkpoint.get("model_state_dict", checkpoint.get("state_dict"))
++        model.load_state_dict(state_dict)
++        if "optimizer_state_dict" in checkpoint:
++            optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
++
++    run_config = {
++        "device": str(device),
++        "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES", ""),
++        "train_path": str(train_path),
++        "val_path": str(val_path),
++        "test_path": str(test_path),
++        "train_shapes": train_set.shapes,
++        "val_shapes": val_set.shapes,
++        "param_count": param_count,
++        "args": vars(args),
++    }
++    (output_dir / "run_config.json").write_text(json.dumps(run_config, indent=2), encoding="utf-8")
++
++    print(json.dumps(run_config, indent=2), flush=True)
++    print(f"PARAM_COUNT trainable={param_count} total_million={param_count / 1e6:.3f}", flush=True)
++
++    all_losses = []
++    start_time = time.time()
++    model.train()
++
++    for epoch in range(args.start_epoch, args.start_epoch + args.epochs):
++        epoch_loss = 0.0
++        epoch_samples = 0
++        epoch_steps = 0
++
++        for iteration, batch in enumerate(train_loader, start=1):
++            rgb, lrhsi, hsi_up, gt = [x.to(device, non_blocking=True) for x in batch]
++            out = model(rgb, hsi_up, lrhsi)
++            loss = criterion(out, gt)
++
++            optimizer.zero_grad(set_to_none=True)
++            loss.backward()
++            optimizer.step()
++
++            batch_size = gt.shape[0]
++            epoch_loss += loss.item() * batch_size
++            epoch_samples += batch_size
++            epoch_steps += 1
++            all_losses.append(loss.item())
++
++            if iteration == 1 or iteration % 10 == 0:
++                print(
++                    f"TRAIN epoch={epoch} iter={iteration}/{len(train_loader)} "
++                    f"loss={loss.item():.8f}",
++                    flush=True,
++                )
++
++            if args.max_train_iters and iteration >= args.max_train_iters:
++                break
++
++        avg_train = epoch_loss / max(epoch_samples, 1)
++        val_metrics = evaluate_patches(model, val_loader, criterion, device, args.val_max_batches)
++        elapsed = time.time() - start_time
++        print(
++            f"EPOCH_SUMMARY epoch={epoch} train_l1={avg_train:.8f} "
++            f"val_l1={val_metrics['loss']:.8f} val_psnr={val_metrics['psnr']:.4f} "
++            f"val_samples={val_metrics['samples']} steps={epoch_steps} elapsed_sec={elapsed:.1f}",
++            flush=True,
++        )
++
++        save_checkpoint(output_dir / "last.pth.tar", model, optimizer, epoch, args, param_count)
++        if args.save_every and epoch % args.save_every == 0:
++            save_checkpoint(output_dir / f"epoch_{epoch}.pth.tar", model, optimizer, epoch, args, param_count)
++
++    if all_losses:
++        print(
++            f"PILOT_LOSS_TREND first={all_losses[0]:.8f} "
++            f"last={all_losses[-1]:.8f} min={min(all_losses):.8f}",
++            flush=True,
++        )
++
++    if args.eval_test_samples:
++        test_set = LsoCaveX4Dataset(test_path, max_samples=args.eval_test_samples)
++        test_metrics = evaluate_test_subset(
++            model,
++            test_set,
++            device,
++            args.eval_test_samples,
++            args.test_patch_size,
++            args.test_stride,
++        )
++        print(
++            f"TEST_SUBSET test_psnr={test_metrics['psnr']:.4f} "
++            f"test_samples={test_metrics['samples']} patch={args.test_patch_size} stride={args.test_stride}",
++            flush=True,
++        )
++
++
++if __name__ == "__main__":
++    os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
++    main()
++
+diff --git a/train_lso_harvard.py b/train_lso_harvard.py
+new file mode 100644
+index 0000000..894381c
+--- /dev/null
++++ b/train_lso_harvard.py
+@@ -0,0 +1,273 @@
++import argparse
++import json
++import os
++import random
++import time
++from pathlib import Path
++
++import numpy as np
++import torch
++import torch.nn as nn
++import torch.optim as optim
++from torch.utils.data import DataLoader
++
++from model.otias import otias_h_x4
++from tools.lso_cave_dataset import LsoCaveX4Dataset
++from tools.split import model_fuse_patchwise
++
++
++DEFAULT_ROOT = "data/Harvard_x4"
++
++
++def parse_args():
++    parser = argparse.ArgumentParser(description="Train OTIAS on LSO Harvard x4 HSI-SR data (LSO gaussian degradation; LR read straight from (with_up) h5, same protocol as train_lso_cave.py)")
++    parser.add_argument("--data-root", default=DEFAULT_ROOT)
++    parser.add_argument("--train-file", default="train_harvard(with_up)x4.h5")
++    parser.add_argument("--val-file", default="validation_harvard(with_up)x4.h5")
++    parser.add_argument("--test-file", default="test_harvardv3(with_up)x4.h5")
++    parser.add_argument("--output-dir", default="runs/lso_harvard_x4_full")
++    parser.add_argument("--epochs", type=int, default=2)
++    parser.add_argument("--start-epoch", type=int, default=1)
++    parser.add_argument("--batch-size", type=int, default=16)
++    parser.add_argument("--val-batch-size", type=int, default=16)
++    parser.add_argument("--num-workers", type=int, default=2)
++    parser.add_argument("--lr", type=float, default=1e-4)
++    parser.add_argument("--weight-decay", type=float, default=1e-4)
++    parser.add_argument("--max-train-iters", type=int, default=0, help="0 means a full epoch")
++    parser.add_argument("--val-max-batches", type=int, default=20, help="0 means all validation batches")
++    parser.add_argument("--eval-test-samples", type=int, default=0)
++    parser.add_argument("--test-patch-size", type=int, default=64)
++    parser.add_argument("--test-stride", type=int, default=64)
++    parser.add_argument("--seed", type=int, default=10)
++    parser.add_argument("--resume", default="")
++    parser.add_argument("--save-every", type=int, default=0)
++    return parser.parse_args()
++
++
++def seed_everything(seed):
++    random.seed(seed)
++    np.random.seed(seed)
++    torch.manual_seed(seed)
++    torch.cuda.manual_seed_all(seed)
++
++
++def resolve_file(root, name):
++    path = Path(name)
++    if not path.is_absolute():
++        path = Path(root) / name
++    return path
++
++
++def count_parameters(model):
++    return sum(p.numel() for p in model.parameters() if p.requires_grad)
++
++
++def psnr_batch(pred, target, max_val=1.0):
++    mse = torch.mean((pred - target) ** 2, dim=(1, 2, 3)).clamp_min(1e-12)
++    return 20.0 * torch.log10(torch.tensor(max_val, device=pred.device)) - 10.0 * torch.log10(mse)
++
++
++def make_loader(dataset, batch_size, shuffle, num_workers):
++    return DataLoader(
++        dataset,
++        batch_size=batch_size,
++        shuffle=shuffle,
++        num_workers=num_workers,
++        pin_memory=torch.cuda.is_available(),
++        drop_last=False,
++    )
++
++
++def evaluate_patches(model, loader, criterion, device, max_batches=0):
++    model.eval()
++    total_loss = 0.0
++    total_psnr = 0.0
++    total_samples = 0
++
++    with torch.no_grad():
++        for batch_idx, batch in enumerate(loader, start=1):
++            rgb, lrhsi, hsi_up, gt = [x.to(device, non_blocking=True) for x in batch]
++            out = model(rgb, hsi_up, lrhsi)
++            loss = criterion(out, gt)
++            batch_size = gt.shape[0]
++            total_loss += loss.item() * batch_size
++            total_psnr += psnr_batch(out, gt).sum().item()
++            total_samples += batch_size
++            if max_batches and batch_idx >= max_batches:
++                break
++
++    model.train()
++    return {
++        "loss": total_loss / max(total_samples, 1),
++        "psnr": total_psnr / max(total_samples, 1),
++        "samples": total_samples,
++    }
++
++
++def evaluate_test_subset(model, dataset, device, max_samples, patch_size, stride):
++    if max_samples <= 0:
++        return None
++
++    model.eval()
++    total_psnr = 0.0
++    total_samples = min(max_samples, len(dataset))
++
++    with torch.no_grad():
++        for index in range(total_samples):
++            rgb, lrhsi, hsi_up, gt = dataset[index]
++            rgb = rgb.unsqueeze(0).to(device)
++            lrhsi = lrhsi.unsqueeze(0).to(device)
++            hsi_up = hsi_up.unsqueeze(0).to(device)
++            gt = gt.unsqueeze(0).to(device)
++            out = model_fuse_patchwise(
++                model,
++                rgb,
++                hsi_up,
++                lrhsi,
++                patch_size=patch_size,
++                stride=stride,
++                dim=31,
++                rate=4,
++            )
++            total_psnr += psnr_batch(out, gt).item()
++
++    model.train()
++    return {"psnr": total_psnr / max(total_samples, 1), "samples": total_samples}
++
++
++def save_checkpoint(path, model, optimizer, epoch, args, param_count):
++    path.parent.mkdir(parents=True, exist_ok=True)
++    torch.save(
++        {
++            "epoch": epoch,
++            "state_dict": model.state_dict(),
++            "model_state_dict": model.state_dict(),
++            "optimizer_state_dict": optimizer.state_dict(),
++            "args": vars(args),
++            "param_count": param_count,
++        },
++        path,
++    )
++
++
++def main():
++    args = parse_args()
++    seed_everything(args.seed)
++
++    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
++    output_dir = Path(args.output_dir)
++    output_dir.mkdir(parents=True, exist_ok=True)
++
++    train_path = resolve_file(args.data_root, args.train_file)
++    val_path = resolve_file(args.data_root, args.val_file)
++    test_path = resolve_file(args.data_root, args.test_file)
++
++    train_set = LsoCaveX4Dataset(train_path)
++    val_set = LsoCaveX4Dataset(val_path)
++    train_loader = make_loader(train_set, args.batch_size, True, args.num_workers)
++    val_loader = make_loader(val_set, args.val_batch_size, False, args.num_workers)
++
++    model = otias_h_x4(n_select_bands=3, n_bands=31, feat_dim=128, guide_dim=128, sz=64).to(device)
++    criterion = nn.L1Loss().to(device)
++    optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
++    param_count = count_parameters(model)
++
++    if args.resume:
++        checkpoint = torch.load(args.resume, map_location=device)
++        state_dict = checkpoint.get("model_state_dict", checkpoint.get("state_dict"))
++        model.load_state_dict(state_dict)
++        if "optimizer_state_dict" in checkpoint:
++            optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
++
++    run_config = {
++        "device": str(device),
++        "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES", ""),
++        "train_path": str(train_path),
++        "val_path": str(val_path),
++        "test_path": str(test_path),
++        "train_shapes": train_set.shapes,
++        "val_shapes": val_set.shapes,
++        "param_count": param_count,
++        "args": vars(args),
++    }
++    (output_dir / "run_config.json").write_text(json.dumps(run_config, indent=2), encoding="utf-8")
++
++    print(json.dumps(run_config, indent=2), flush=True)
++    print(f"PARAM_COUNT trainable={param_count} total_million={param_count / 1e6:.3f}", flush=True)
++
++    all_losses = []
++    start_time = time.time()
++    model.train()
++
++    for epoch in range(args.start_epoch, args.start_epoch + args.epochs):
++        epoch_loss = 0.0
++        epoch_samples = 0
++        epoch_steps = 0
++
++        for iteration, batch in enumerate(train_loader, start=1):
++            rgb, lrhsi, hsi_up, gt = [x.to(device, non_blocking=True) for x in batch]
++            out = model(rgb, hsi_up, lrhsi)
++            loss = criterion(out, gt)
++
++            optimizer.zero_grad(set_to_none=True)
++            loss.backward()
++            optimizer.step()
++
++            batch_size = gt.shape[0]
++            epoch_loss += loss.item() * batch_size
++            epoch_samples += batch_size
++            epoch_steps += 1
++            all_losses.append(loss.item())
++
++            if iteration == 1 or iteration % 10 == 0:
++                print(
++                    f"TRAIN epoch={epoch} iter={iteration}/{len(train_loader)} "
++                    f"loss={loss.item():.8f}",
++                    flush=True,
++                )
++
++            if args.max_train_iters and iteration >= args.max_train_iters:
++                break
++
++        avg_train = epoch_loss / max(epoch_samples, 1)
++        val_metrics = evaluate_patches(model, val_loader, criterion, device, args.val_max_batches)
++        elapsed = time.time() - start_time
++        print(
++            f"EPOCH_SUMMARY epoch={epoch} train_l1={avg_train:.8f} "
++            f"val_l1={val_metrics['loss']:.8f} val_psnr={val_metrics['psnr']:.4f} "
++            f"val_samples={val_metrics['samples']} steps={epoch_steps} elapsed_sec={elapsed:.1f}",
++            flush=True,
++        )
++
++        save_checkpoint(output_dir / "last.pth.tar", model, optimizer, epoch, args, param_count)
++        if args.save_every and epoch % args.save_every == 0:
++            save_checkpoint(output_dir / f"epoch_{epoch}.pth.tar", model, optimizer, epoch, args, param_count)
++
++    if all_losses:
++        print(
++            f"PILOT_LOSS_TREND first={all_losses[0]:.8f} "
++            f"last={all_losses[-1]:.8f} min={min(all_losses):.8f}",
++            flush=True,
++        )
++
++    if args.eval_test_samples:
++        test_set = LsoCaveX4Dataset(test_path, max_samples=args.eval_test_samples)
++        test_metrics = evaluate_test_subset(
++            model,
++            test_set,
++            device,
++            args.eval_test_samples,
++            args.test_patch_size,
++            args.test_stride,
++        )
++        print(
++            f"TEST_SUBSET test_psnr={test_metrics['psnr']:.4f} "
++            f"test_samples={test_metrics['samples']} patch={args.test_patch_size} stride={args.test_stride}",
++            flush=True,
++        )
++
++
++if __name__ == "__main__":
++    os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
++    main()
++
+diff --git a/train_lso_harvard_x8.py b/train_lso_harvard_x8.py
+new file mode 100644
+index 0000000..76f3259
+--- /dev/null
++++ b/train_lso_harvard_x8.py
+@@ -0,0 +1,273 @@
++import argparse
++import json
++import os
++import random
++import time
++from pathlib import Path
++
++import numpy as np
++import torch
++import torch.nn as nn
++import torch.optim as optim
++from torch.utils.data import DataLoader
++
++from model.otias import otias_h_x8
++from tools.lso_cave_dataset import LsoCaveX4Dataset
++from tools.split import model_fuse_patchwise
++
++
++DEFAULT_ROOT = "data/Harvard_x8"
++
++
++def parse_args():
++    parser = argparse.ArgumentParser(description="Train OTIAS on LSO Harvard x8 HSI-SR data (LSO gaussian degradation; LR read straight from (with_up) h5, same protocol as train_lso_cave_x8.py)")
++    parser.add_argument("--data-root", default=DEFAULT_ROOT)
++    parser.add_argument("--train-file", default="train_harvard(with_up)x8.h5")
++    parser.add_argument("--val-file", default="validation_harvard(with_up)x8.h5")
++    parser.add_argument("--test-file", default="test_harvardv3(with_up)x8.h5")
++    parser.add_argument("--output-dir", default="runs/lso_harvard_x8_full")
++    parser.add_argument("--epochs", type=int, default=2)
++    parser.add_argument("--start-epoch", type=int, default=1)
++    parser.add_argument("--batch-size", type=int, default=16)
++    parser.add_argument("--val-batch-size", type=int, default=16)
++    parser.add_argument("--num-workers", type=int, default=2)
++    parser.add_argument("--lr", type=float, default=1e-4)
++    parser.add_argument("--weight-decay", type=float, default=1e-4)
++    parser.add_argument("--max-train-iters", type=int, default=0, help="0 means a full epoch")
++    parser.add_argument("--val-max-batches", type=int, default=20, help="0 means all validation batches")
++    parser.add_argument("--eval-test-samples", type=int, default=0)
++    parser.add_argument("--test-patch-size", type=int, default=64)
++    parser.add_argument("--test-stride", type=int, default=64)
++    parser.add_argument("--seed", type=int, default=10)
++    parser.add_argument("--resume", default="")
++    parser.add_argument("--save-every", type=int, default=0)
++    return parser.parse_args()
++
++
++def seed_everything(seed):
++    random.seed(seed)
++    np.random.seed(seed)
++    torch.manual_seed(seed)
++    torch.cuda.manual_seed_all(seed)
++
++
++def resolve_file(root, name):
++    path = Path(name)
++    if not path.is_absolute():
++        path = Path(root) / name
++    return path
++
++
++def count_parameters(model):
++    return sum(p.numel() for p in model.parameters() if p.requires_grad)
++
++
++def psnr_batch(pred, target, max_val=1.0):
++    mse = torch.mean((pred - target) ** 2, dim=(1, 2, 3)).clamp_min(1e-12)
++    return 20.0 * torch.log10(torch.tensor(max_val, device=pred.device)) - 10.0 * torch.log10(mse)
++
++
++def make_loader(dataset, batch_size, shuffle, num_workers):
++    return DataLoader(
++        dataset,
++        batch_size=batch_size,
++        shuffle=shuffle,
++        num_workers=num_workers,
++        pin_memory=torch.cuda.is_available(),
++        drop_last=False,
++    )
++
++
++def evaluate_patches(model, loader, criterion, device, max_batches=0):
++    model.eval()
++    total_loss = 0.0
++    total_psnr = 0.0
++    total_samples = 0
++
++    with torch.no_grad():
++        for batch_idx, batch in enumerate(loader, start=1):
++            rgb, lrhsi, hsi_up, gt = [x.to(device, non_blocking=True) for x in batch]
++            out = model(rgb, hsi_up, lrhsi)
++            loss = criterion(out, gt)
++            batch_size = gt.shape[0]
++            total_loss += loss.item() * batch_size
++            total_psnr += psnr_batch(out, gt).sum().item()
++            total_samples += batch_size
++            if max_batches and batch_idx >= max_batches:
++                break
++
++    model.train()
++    return {
++        "loss": total_loss / max(total_samples, 1),
++        "psnr": total_psnr / max(total_samples, 1),
++        "samples": total_samples,
++    }
++
++
++def evaluate_test_subset(model, dataset, device, max_samples, patch_size, stride):
++    if max_samples <= 0:
++        return None
++
++    model.eval()
++    total_psnr = 0.0
++    total_samples = min(max_samples, len(dataset))
++
++    with torch.no_grad():
++        for index in range(total_samples):
++            rgb, lrhsi, hsi_up, gt = dataset[index]
++            rgb = rgb.unsqueeze(0).to(device)
++            lrhsi = lrhsi.unsqueeze(0).to(device)
++            hsi_up = hsi_up.unsqueeze(0).to(device)
++            gt = gt.unsqueeze(0).to(device)
++            out = model_fuse_patchwise(
++                model,
++                rgb,
++                hsi_up,
++                lrhsi,
++                patch_size=patch_size,
++                stride=stride,
++                dim=31,
++                rate=8,
++            )
++            total_psnr += psnr_batch(out, gt).item()
++
++    model.train()
++    return {"psnr": total_psnr / max(total_samples, 1), "samples": total_samples}
++
++
++def save_checkpoint(path, model, optimizer, epoch, args, param_count):
++    path.parent.mkdir(parents=True, exist_ok=True)
++    torch.save(
++        {
++            "epoch": epoch,
++            "state_dict": model.state_dict(),
++            "model_state_dict": model.state_dict(),
++            "optimizer_state_dict": optimizer.state_dict(),
++            "args": vars(args),
++            "param_count": param_count,
++        },
++        path,
++    )
++
++
++def main():
++    args = parse_args()
++    seed_everything(args.seed)
++
++    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
++    output_dir = Path(args.output_dir)
++    output_dir.mkdir(parents=True, exist_ok=True)
++
++    train_path = resolve_file(args.data_root, args.train_file)
++    val_path = resolve_file(args.data_root, args.val_file)
++    test_path = resolve_file(args.data_root, args.test_file)
++
++    train_set = LsoCaveX4Dataset(train_path)
++    val_set = LsoCaveX4Dataset(val_path)
++    train_loader = make_loader(train_set, args.batch_size, True, args.num_workers)
++    val_loader = make_loader(val_set, args.val_batch_size, False, args.num_workers)
++
++    model = otias_h_x8(n_select_bands=3, n_bands=31, feat_dim=128, guide_dim=128, sz=64).to(device)
++    criterion = nn.L1Loss().to(device)
++    optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
++    param_count = count_parameters(model)
++
++    if args.resume:
++        checkpoint = torch.load(args.resume, map_location=device)
++        state_dict = checkpoint.get("model_state_dict", checkpoint.get("state_dict"))
++        model.load_state_dict(state_dict)
++        if "optimizer_state_dict" in checkpoint:
++            optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
++
++    run_config = {
++        "device": str(device),
++        "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES", ""),
++        "train_path": str(train_path),
++        "val_path": str(val_path),
++        "test_path": str(test_path),
++        "train_shapes": train_set.shapes,
++        "val_shapes": val_set.shapes,
++        "param_count": param_count,
++        "args": vars(args),
++    }
++    (output_dir / "run_config.json").write_text(json.dumps(run_config, indent=2), encoding="utf-8")
++
++    print(json.dumps(run_config, indent=2), flush=True)
++    print(f"PARAM_COUNT trainable={param_count} total_million={param_count / 1e6:.3f}", flush=True)
++
++    all_losses = []
++    start_time = time.time()
++    model.train()
++
++    for epoch in range(args.start_epoch, args.start_epoch + args.epochs):
++        epoch_loss = 0.0
++        epoch_samples = 0
++        epoch_steps = 0
++
++        for iteration, batch in enumerate(train_loader, start=1):
++            rgb, lrhsi, hsi_up, gt = [x.to(device, non_blocking=True) for x in batch]
++            out = model(rgb, hsi_up, lrhsi)
++            loss = criterion(out, gt)
++
++            optimizer.zero_grad(set_to_none=True)
++            loss.backward()
++            optimizer.step()
++
++            batch_size = gt.shape[0]
++            epoch_loss += loss.item() * batch_size
++            epoch_samples += batch_size
++            epoch_steps += 1
++            all_losses.append(loss.item())
++
++            if iteration == 1 or iteration % 10 == 0:
++                print(
++                    f"TRAIN epoch={epoch} iter={iteration}/{len(train_loader)} "
++                    f"loss={loss.item():.8f}",
++                    flush=True,
++                )
++
++            if args.max_train_iters and iteration >= args.max_train_iters:
++                break
++
++        avg_train = epoch_loss / max(epoch_samples, 1)
++        val_metrics = evaluate_patches(model, val_loader, criterion, device, args.val_max_batches)
++        elapsed = time.time() - start_time
++        print(
++            f"EPOCH_SUMMARY epoch={epoch} train_l1={avg_train:.8f} "
++            f"val_l1={val_metrics['loss']:.8f} val_psnr={val_metrics['psnr']:.4f} "
++            f"val_samples={val_metrics['samples']} steps={epoch_steps} elapsed_sec={elapsed:.1f}",
++            flush=True,
++        )
++
++        save_checkpoint(output_dir / "last.pth.tar", model, optimizer, epoch, args, param_count)
++        if args.save_every and epoch % args.save_every == 0:
++            save_checkpoint(output_dir / f"epoch_{epoch}.pth.tar", model, optimizer, epoch, args, param_count)
++
++    if all_losses:
++        print(
++            f"PILOT_LOSS_TREND first={all_losses[0]:.8f} "
++            f"last={all_losses[-1]:.8f} min={min(all_losses):.8f}",
++            flush=True,
++        )
++
++    if args.eval_test_samples:
++        test_set = LsoCaveX4Dataset(test_path, max_samples=args.eval_test_samples)
++        test_metrics = evaluate_test_subset(
++            model,
++            test_set,
++            device,
++            args.eval_test_samples,
++            args.test_patch_size,
++            args.test_stride,
++        )
++        print(
++            f"TEST_SUBSET test_psnr={test_metrics['psnr']:.4f} "
++            f"test_samples={test_metrics['samples']} patch={args.test_patch_size} stride={args.test_stride}",
++            flush=True,
++        )
++
++
++if __name__ == "__main__":
++    os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
++    main()
++

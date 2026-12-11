@@ -12,7 +12,7 @@ degradation:
   family: gaussian
   sigma: 4.0
 data:
-  path: ../data/harvard_x8/test_harvard_x8.h5
+  path: '../data/Harvard_x4/test_harvardv3(with_up)x4.h5'
   regenerate: true
   limit: null
 backbone:

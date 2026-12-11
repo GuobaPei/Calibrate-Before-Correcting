@@ -1,0 +1,1729 @@
+diff --git a/accelerate_run_main.py b/accelerate_run_main.py
+index a6e7941..9368143 100644
+--- a/accelerate_run_main.py
++++ b/accelerate_run_main.py
+@@ -12,10 +12,17 @@ import torch
+ import torch.nn as nn
+ import torch.utils.data as data
+ import accelerate
+-from accelerate.utils import DummyOptim, DummyScheduler, set_seed
++from accelerate.utils import set_seed
++try:
++    from accelerate.utils import DummyOptim, DummyScheduler
++except Exception:
++    DummyOptim = DummyScheduler = None
+ 
+ from accelerate_run_hyper_ms_engine import train as train_sharpening
+-from accelerate_run_VIS_IR_engine import train as train_fusion
++try:
++    from accelerate_run_VIS_IR_engine import train as train_fusion
++except Exception as _e:
++    train_fusion = None  # fusion engine unavailable (AnalysisVISIRAcc missing); sharpening task does not need it
+ from accelerate.utils import ProjectConfiguration, DataLoaderConfiguration
+ from model import build_network, lazy_load_network
+ from utils import (
+diff --git a/configs/FeINFN_cave_x4_relaunch.yaml b/configs/FeINFN_cave_x4_relaunch.yaml
+new file mode 100644
+index 0000000..7d299a5
+--- /dev/null
++++ b/configs/FeINFN_cave_x4_relaunch.yaml
+@@ -0,0 +1,41 @@
++optimizer:
++  name: adamw
++  lr: 0.0002
++  weight_decay: 0.0
++lr_scheduler:
++  name: cos_anneal
++  T_max: 300
++  eta_min: 1.0e-05
++max_norm: 1e-4
++path:
++  cave_x4_train_path: data/cave_x4/train_cave(with_up)x4.h5
++  cave_x4_val_path: data/cave_x4/validation_cave(with_up)x4.h5
++  harvard_x4_train_path: data/Harvard_x4/train_harvard(with_up)x4.h5
++  harvard_x4_val_path: data/Harvard_x4/validation_harvard(with_up)x4.h5
++  cave_x8_train_path: data/cave_x8/train_cave(with_up)x8.h5
++  cave_x8_val_path: data/cave_x8/validation_cave(with_up)x8.h5
++  harvard_x8_train_path: data/Harvard_x8/train_harvard(with_up)x8.h5
++  harvard_x8_val_path: data/Harvard_x8/validation_harvard(with_up)x8.h5
++network_configs:
++  FeINFN:
++    hsi_dim: 31
++    msi_dim: 3
++    NIR_dim: 33
++    feat_dim: 128
++    guide_dim: 128
++    spa_edsr_num: 4
++    spe_edsr_num: 4
++    mlp_dim:
++    - 256
++    - 128
++    d_model: 2
++    scale: 4
++    patch_merge: false
++logger_config:
++  base_path: runs/FeINFN_cave_x4/
++  name: FeINFN
++  file_mode: w
++task: sharpening
++metric_name_for_save:
++  sharpening: SAM
++ema_decay: 0.9999
+diff --git a/configs/FeINFN_cave_x8_relaunch.yaml b/configs/FeINFN_cave_x8_relaunch.yaml
+new file mode 100644
+index 0000000..ef87ec1
+--- /dev/null
++++ b/configs/FeINFN_cave_x8_relaunch.yaml
+@@ -0,0 +1,41 @@
++optimizer:
++  name: adamw
++  lr: 0.0002
++  weight_decay: 0.0
++lr_scheduler:
++  name: cos_anneal
++  T_max: 300
++  eta_min: 1.0e-05
++max_norm: 1e-4
++path:
++  cave_x4_train_path: data/cave_x4/train_cave(with_up)x4.h5
++  cave_x4_val_path: data/cave_x4/validation_cave(with_up)x4.h5
++  harvard_x4_train_path: data/Harvard_x4/train_harvard(with_up)x4.h5
++  harvard_x4_val_path: data/Harvard_x4/validation_harvard(with_up)x4.h5
++  cave_x8_train_path: data/cave_x8/train_cave(with_up)x8.h5
++  cave_x8_val_path: data/cave_x8/validation_cave(with_up)x8.h5
++  harvard_x8_train_path: data/Harvard_x8/train_harvard(with_up)x8.h5
++  harvard_x8_val_path: data/Harvard_x8/validation_harvard(with_up)x8.h5
++network_configs:
++  FeINFN:
++    hsi_dim: 31
++    msi_dim: 3
++    NIR_dim: 33
++    feat_dim: 128
++    guide_dim: 128
++    spa_edsr_num: 4
++    spe_edsr_num: 4
++    mlp_dim:
++    - 256
++    - 128
++    d_model: 2
++    scale: 8
++    patch_merge: false
++logger_config:
++  base_path: runs/FeINFN_cave_x8/
++  name: FeINFN
++  file_mode: w
++task: sharpening
++metric_name_for_save:
++  sharpening: SAM
++ema_decay: 0.9999
+diff --git a/configs/FeINFN_config.yaml b/configs/FeINFN_config.yaml
+index 7ca2d07..95c7e0f 100644
+--- a/configs/FeINFN_config.yaml
++++ b/configs/FeINFN_config.yaml
+@@ -11,8 +11,8 @@ lr_scheduler:
+ max_norm: 1e-4
+ 
+ path:
+-  cave_x4_train_path: <your_path>/train_data/
+-  cave_x4_val_path: <your_path>/val_data/
++  cave_x4_train_path: "data/cave_x4/train_cave(with_up)x4.h5"
++  cave_x4_val_path: "data/cave_x4/validation_cave(with_up)x4.h5"
+ 
+   harvard_x4_train_path: <your_path>/train_data/
+   harvard_x4_val_path: <your_path>/val_data/
+@@ -41,3 +41,9 @@ logger_config:
+   base_path: ./log_file/
+   name: FeINFN
+   file_mode: w
++
++task: sharpening
++metric_name_for_save:
++  sharpening: SAM
++
++ema_decay: 0.9999
+diff --git a/configs/FeINFN_harvard_x4_relaunch.yaml b/configs/FeINFN_harvard_x4_relaunch.yaml
+new file mode 100644
+index 0000000..044842f
+--- /dev/null
++++ b/configs/FeINFN_harvard_x4_relaunch.yaml
+@@ -0,0 +1,41 @@
++optimizer:
++  name: adamw
++  lr: 0.0002
++  weight_decay: 0.0
++lr_scheduler:
++  name: cos_anneal
++  T_max: 300
++  eta_min: 1.0e-05
++max_norm: 1e-4
++path:
++  cave_x4_train_path: data/cave_x4/train_cave(with_up)x4.h5
++  cave_x4_val_path: data/cave_x4/validation_cave(with_up)x4.h5
++  harvard_x4_train_path: data/Harvard_x4/train_harvard(with_up)x4.h5
++  harvard_x4_val_path: data/Harvard_x4/validation_harvard(with_up)x4.h5
++  cave_x8_train_path: data/cave_x8/train_cave(with_up)x8.h5
++  cave_x8_val_path: data/cave_x8/validation_cave(with_up)x8.h5
++  harvard_x8_train_path: data/Harvard_x8/train_harvard(with_up)x8.h5
++  harvard_x8_val_path: data/Harvard_x8/validation_harvard(with_up)x8.h5
++network_configs:
++  FeINFN:
++    hsi_dim: 31
++    msi_dim: 3
++    NIR_dim: 33
++    feat_dim: 128
++    guide_dim: 128
++    spa_edsr_num: 4
++    spe_edsr_num: 4
++    mlp_dim:
++    - 256
++    - 128
++    d_model: 2
++    scale: 4
++    patch_merge: false
++logger_config:
++  base_path: runs/FeINFN_harvard_x4/
++  name: FeINFN
++  file_mode: w
++task: sharpening
++metric_name_for_save:
++  sharpening: SAM
++ema_decay: 0.9999
+diff --git a/configs/FeINFN_harvard_x8_relaunch.yaml b/configs/FeINFN_harvard_x8_relaunch.yaml
+new file mode 100644
+index 0000000..3021b45
+--- /dev/null
++++ b/configs/FeINFN_harvard_x8_relaunch.yaml
+@@ -0,0 +1,41 @@
++optimizer:
++  name: adamw
++  lr: 0.0002
++  weight_decay: 0.0
++lr_scheduler:
++  name: cos_anneal
++  T_max: 300
++  eta_min: 1.0e-05
++max_norm: 1e-4
++path:
++  cave_x4_train_path: data/cave_x4/train_cave(with_up)x4.h5
++  cave_x4_val_path: data/cave_x4/validation_cave(with_up)x4.h5
++  harvard_x4_train_path: data/Harvard_x4/train_harvard(with_up)x4.h5
++  harvard_x4_val_path: data/Harvard_x4/validation_harvard(with_up)x4.h5
++  cave_x8_train_path: data/cave_x8/train_cave(with_up)x8.h5
++  cave_x8_val_path: data/cave_x8/validation_cave(with_up)x8.h5
++  harvard_x8_train_path: data/Harvard_x8/train_harvard(with_up)x8.h5
++  harvard_x8_val_path: data/Harvard_x8/validation_harvard(with_up)x8.h5
++network_configs:
++  FeINFN:
++    hsi_dim: 31
++    msi_dim: 3
++    NIR_dim: 33
++    feat_dim: 128
++    guide_dim: 128
++    spa_edsr_num: 4
++    spe_edsr_num: 4
++    mlp_dim:
++    - 256
++    - 128
++    d_model: 2
++    scale: 8
++    patch_merge: false
++logger_config:
++  base_path: runs/FeINFN_harvard_x8/
++  name: FeINFN
++  file_mode: w
++task: sharpening
++metric_name_for_save:
++  sharpening: SAM
++ema_decay: 0.9999
+diff --git a/configs/MIMO_SST_cave_x4_relaunch.yaml b/configs/MIMO_SST_cave_x4_relaunch.yaml
+new file mode 100644
+index 0000000..1c91c63
+--- /dev/null
++++ b/configs/MIMO_SST_cave_x4_relaunch.yaml
+@@ -0,0 +1,32 @@
++optimizer:
++  name: adamw
++  lr: 0.0001
++  weight_decay: 1.0e-06
++lr_scheduler:
++  name: identity
++max_norm: 0.03
++ema_decay: 0.999
++path:
++  wv3_train_path: /Data2/ZiHanCao/datasets/pansharpening/wv3/training_wv3/train_wv3.h5
++  wv3_val_path: /Data2/ZiHanCao/datasets/pansharpening/wv3/reduced_examples/test_wv3_multiExm1.h5
++  gf2_train_path: /Data2/ZiHanCao/datasets/pansharpening/gf/training_gf2/train_gf2.h5
++  gf2_val_path: /Data2/ZiHanCao/datasets/pansharpening/gf/reduced_examples/test_gf2_multiExm1.h5
++  qb_train_path: /Data2/ZiHanCao/datasets/pansharpening/qb/training_qb/train_qb.h5
++  qb_val_path: /Data2/ZiHanCao/datasets/pansharpening/qb/reduced_examples/test_qb_multiExm1.h5
++  cave_x4_train_path: data/cave_x4/train_cave(with_up)x4.h5
++  cave_x4_val_path: data/cave_x4/validation_cave(with_up)x4.h5
++  cave_x8_train_path: data/cave_x8/train_cave(with_up)x8.h5
++  cave_x8_val_path: data/cave_x8/validation_cave(with_up)x8.h5
++  harvard_x4_train_path: data/Harvard_x4/train_harvard(with_up)x4.h5
++  harvard_x4_val_path: data/Harvard_x4/validation_harvard(with_up)x4.h5
++  harvard_x8_train_path: data/Harvard_x8/train_harvard(with_up)x8.h5
++  harvard_x8_val_path: data/Harvard_x8/validation_harvard(with_up)x8.h5
++network_configs:
++  in_chan: 31
++logger_config:
++  base_path: runs/MIMO_SST_cave_x4/
++  name: MIM_SST
++  file_mode: w
++task: sharpening
++metric_name_for_save:
++  sharpening: SAM
+diff --git a/configs/MIMO_SST_cave_x8_relaunch.yaml b/configs/MIMO_SST_cave_x8_relaunch.yaml
+new file mode 100644
+index 0000000..01af09a
+--- /dev/null
++++ b/configs/MIMO_SST_cave_x8_relaunch.yaml
+@@ -0,0 +1,32 @@
++optimizer:
++  name: adamw
++  lr: 0.0001
++  weight_decay: 1.0e-06
++lr_scheduler:
++  name: identity
++max_norm: 0.03
++ema_decay: 0.999
++path:
++  wv3_train_path: /Data2/ZiHanCao/datasets/pansharpening/wv3/training_wv3/train_wv3.h5
++  wv3_val_path: /Data2/ZiHanCao/datasets/pansharpening/wv3/reduced_examples/test_wv3_multiExm1.h5
++  gf2_train_path: /Data2/ZiHanCao/datasets/pansharpening/gf/training_gf2/train_gf2.h5
++  gf2_val_path: /Data2/ZiHanCao/datasets/pansharpening/gf/reduced_examples/test_gf2_multiExm1.h5
++  qb_train_path: /Data2/ZiHanCao/datasets/pansharpening/qb/training_qb/train_qb.h5
++  qb_val_path: /Data2/ZiHanCao/datasets/pansharpening/qb/reduced_examples/test_qb_multiExm1.h5
++  cave_x4_train_path: data/cave_x4/train_cave(with_up)x4.h5
++  cave_x4_val_path: data/cave_x4/validation_cave(with_up)x4.h5
++  cave_x8_train_path: data/cave_x8/train_cave(with_up)x8.h5
++  cave_x8_val_path: data/cave_x8/validation_cave(with_up)x8.h5
++  harvard_x4_train_path: data/Harvard_x4/train_harvard(with_up)x4.h5
++  harvard_x4_val_path: data/Harvard_x4/validation_harvard(with_up)x4.h5
++  harvard_x8_train_path: data/Harvard_x8/train_harvard(with_up)x8.h5
++  harvard_x8_val_path: data/Harvard_x8/validation_harvard(with_up)x8.h5
++network_configs:
++  in_chan: 31
++logger_config:
++  base_path: runs/MIMO_SST_cave_x8/
++  name: MIM_SST
++  file_mode: w
++task: sharpening
++metric_name_for_save:
++  sharpening: SAM
+diff --git a/configs/MIMO_SST_config.yaml b/configs/MIMO_SST_config.yaml
+index 7813238..3ea84ad 100755
+--- a/configs/MIMO_SST_config.yaml
++++ b/configs/MIMO_SST_config.yaml
+@@ -1,82 +1,32 @@
+ optimizer:
+-  name: "adamw"
+-  lr: !!float 1e-4
+-  weight_decay: !!float 1e-6
+-
++  name: adamw
++  lr: 0.0001
++  weight_decay: 1.0e-06
+ lr_scheduler:
+-  #  name: 'cos_anneal'
+-  #  name: 'cos_anneal_restart'
+-  #  T_0: 50
+-  #  T_mult: 2
+-  #  eta_min: !!float 1e-9
+-  #  T_max: 2000
+-  #  eta_min: !!float 1e-8
+-
+-  # name: "plateau"
+-  # mode: "min"
+-  # threshold: !!float 1e-5 # l1
+-  # min_lr: !!float 1e-6
+-  # patience: 20
+-  # factor: !!float 0.1
+-  # cooldown: 5
+-  # threshold_mode: "rel"
+-
+-  name: 'identity'
+-
+-  # name: "multi_step"
+-  # milestones: [1000] #[100, 800]
+-  # gamma: 0.2
+-
++  name: identity
+ max_norm: 0.03
+ ema_decay: 0.999
+-
+ path:
+-  # pansharpening
+-  wv3_train_path: "/Data2/ZiHanCao/datasets/pansharpening/wv3/training_wv3/train_wv3.h5"
+-  wv3_val_path: "/Data2/ZiHanCao/datasets/pansharpening/wv3/reduced_examples/test_wv3_multiExm1.h5"
+-
+-  gf2_train_path: "/Data2/ZiHanCao/datasets/pansharpening/gf/training_gf2/train_gf2.h5"
+-  gf2_val_path: "/Data2/ZiHanCao/datasets/pansharpening/gf/reduced_examples/test_gf2_multiExm1.h5"
+-
+-  qb_train_path: "/Data2/ZiHanCao/datasets/pansharpening/qb/training_qb/train_qb.h5"
+-  qb_val_path: "/Data2/ZiHanCao/datasets/pansharpening/qb/reduced_examples/test_qb_multiExm1.h5"
+-
+-  # hyperspectral multispectral image fusion
+-  cave_x4_train_path: "/volsparse1/dataset/HISR/cave_x8/train_cave(with_up)x8_rgb_16.h5"
+-  #   val_path: "/home/ShangqiDeng/data/HSI/cave_x4/test_cavepatches64-2.h5"
+-  cave_x4_val_path: "/Data2/ZiHanCao/datasets/HISI/new_cave/test_cave(with_up)x4.h5"
+-
+-  cave_x8_train_path: "/Data2/ZiHanCao/datasets/HISI/new_cave/x8/train_cave(with_up)x8_rgb_16.h5"
+-  #  val_path: "/home/ZiHanCao/datasets/HISI/new_cave/x8/validation_cave(with_up)x8_rgb.h5"
+-  cave_x8_val_path: "/Data2/ZiHanCao/datasets/HISI/new_cave/x8/test_cave(with_up)x8_rgb.h5"
+-
+-  harvard_x4_train_path: "/Data2/ZiHanCao/datasets/HISI/new_harvard/train_harvard(with_up)x4_rgb.h5"
+-  harvard_x4_val_path: "/Data2/ZiHanCao/datasets/HISI/new_harvard/test_harvard(with_up)x4_rgb.h5"
+-
+-  harvard_x8_train_path: "/volsparse1/dataset/HISR/harvard_x8/train_harvard(with_up)x8_rgb.h5"
+-  harvard_x8_val_path: "/volsparse1/dataset/HISR/harvard_x8/test_harvard(with_up)x8_rgb.h5"
+-
+-
++  wv3_train_path: /Data2/ZiHanCao/datasets/pansharpening/wv3/training_wv3/train_wv3.h5
++  wv3_val_path: /Data2/ZiHanCao/datasets/pansharpening/wv3/reduced_examples/test_wv3_multiExm1.h5
++  gf2_train_path: /Data2/ZiHanCao/datasets/pansharpening/gf/training_gf2/train_gf2.h5
++  gf2_val_path: /Data2/ZiHanCao/datasets/pansharpening/gf/reduced_examples/test_gf2_multiExm1.h5
++  qb_train_path: /Data2/ZiHanCao/datasets/pansharpening/qb/training_qb/train_qb.h5
++  qb_val_path: /Data2/ZiHanCao/datasets/pansharpening/qb/reduced_examples/test_qb_multiExm1.h5
++  cave_x4_train_path: data/cave_x4/train_cave(with_up)x4.h5
++  cave_x4_val_path: data/cave_x4/validation_cave(with_up)x4.h5
++  cave_x8_train_path: /Data2/ZiHanCao/datasets/HISI/new_cave/x8/train_cave(with_up)x8_rgb_16.h5
++  cave_x8_val_path: /Data2/ZiHanCao/datasets/HISI/new_cave/x8/test_cave(with_up)x8_rgb.h5
++  harvard_x4_train_path: /Data2/ZiHanCao/datasets/HISI/new_harvard/train_harvard(with_up)x4_rgb.h5
++  harvard_x4_val_path: /Data2/ZiHanCao/datasets/HISI/new_harvard/test_harvard(with_up)x4_rgb.h5
++  harvard_x8_train_path: /volsparse1/dataset/HISR/harvard_x8/train_harvard(with_up)x8_rgb.h5
++  harvard_x8_val_path: /volsparse1/dataset/HISR/harvard_x8/test_harvard(with_up)x8_rgb.h5
+ network_configs:
+-  in_chan: 8
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
++  in_chan: 31
+ logger_config:
+   base_path: ./log_file/
+   name: MIM_SST
+   file_mode: w
+-
+-
+-
++task: sharpening
++metric_name_for_save:
++  sharpening: SAM
+diff --git a/configs/MIMO_SST_harvard_x4_relaunch.yaml b/configs/MIMO_SST_harvard_x4_relaunch.yaml
+new file mode 100644
+index 0000000..cf6b74e
+--- /dev/null
++++ b/configs/MIMO_SST_harvard_x4_relaunch.yaml
+@@ -0,0 +1,32 @@
++optimizer:
++  name: adamw
++  lr: 0.0001
++  weight_decay: 1.0e-06
++lr_scheduler:
++  name: identity
++max_norm: 0.03
++ema_decay: 0.999
++path:
++  wv3_train_path: /Data2/ZiHanCao/datasets/pansharpening/wv3/training_wv3/train_wv3.h5
++  wv3_val_path: /Data2/ZiHanCao/datasets/pansharpening/wv3/reduced_examples/test_wv3_multiExm1.h5
++  gf2_train_path: /Data2/ZiHanCao/datasets/pansharpening/gf/training_gf2/train_gf2.h5
++  gf2_val_path: /Data2/ZiHanCao/datasets/pansharpening/gf/reduced_examples/test_gf2_multiExm1.h5
++  qb_train_path: /Data2/ZiHanCao/datasets/pansharpening/qb/training_qb/train_qb.h5
++  qb_val_path: /Data2/ZiHanCao/datasets/pansharpening/qb/reduced_examples/test_qb_multiExm1.h5
++  cave_x4_train_path: data/cave_x4/train_cave(with_up)x4.h5
++  cave_x4_val_path: data/cave_x4/validation_cave(with_up)x4.h5
++  cave_x8_train_path: data/cave_x8/train_cave(with_up)x8.h5
++  cave_x8_val_path: data/cave_x8/validation_cave(with_up)x8.h5
++  harvard_x4_train_path: data/Harvard_x4/train_harvard(with_up)x4.h5
++  harvard_x4_val_path: data/Harvard_x4/validation_harvard(with_up)x4.h5
++  harvard_x8_train_path: data/Harvard_x8/train_harvard(with_up)x8.h5
++  harvard_x8_val_path: data/Harvard_x8/validation_harvard(with_up)x8.h5
++network_configs:
++  in_chan: 31
++logger_config:
++  base_path: runs/MIMO_SST_harvard_x4/
++  name: MIM_SST
++  file_mode: w
++task: sharpening
++metric_name_for_save:
++  sharpening: SAM
+diff --git a/configs/MIMO_SST_harvard_x8_relaunch.yaml b/configs/MIMO_SST_harvard_x8_relaunch.yaml
+new file mode 100644
+index 0000000..1da23bb
+--- /dev/null
++++ b/configs/MIMO_SST_harvard_x8_relaunch.yaml
+@@ -0,0 +1,32 @@
++optimizer:
++  name: adamw
++  lr: 0.0001
++  weight_decay: 1.0e-06
++lr_scheduler:
++  name: identity
++max_norm: 0.03
++ema_decay: 0.999
++path:
++  wv3_train_path: /Data2/ZiHanCao/datasets/pansharpening/wv3/training_wv3/train_wv3.h5
++  wv3_val_path: /Data2/ZiHanCao/datasets/pansharpening/wv3/reduced_examples/test_wv3_multiExm1.h5
++  gf2_train_path: /Data2/ZiHanCao/datasets/pansharpening/gf/training_gf2/train_gf2.h5
++  gf2_val_path: /Data2/ZiHanCao/datasets/pansharpening/gf/reduced_examples/test_gf2_multiExm1.h5
++  qb_train_path: /Data2/ZiHanCao/datasets/pansharpening/qb/training_qb/train_qb.h5
++  qb_val_path: /Data2/ZiHanCao/datasets/pansharpening/qb/reduced_examples/test_qb_multiExm1.h5
++  cave_x4_train_path: data/cave_x4/train_cave(with_up)x4.h5
++  cave_x4_val_path: data/cave_x4/validation_cave(with_up)x4.h5
++  cave_x8_train_path: data/cave_x8/train_cave(with_up)x8.h5
++  cave_x8_val_path: data/cave_x8/validation_cave(with_up)x8.h5
++  harvard_x4_train_path: data/Harvard_x4/train_harvard(with_up)x4.h5
++  harvard_x4_val_path: data/Harvard_x4/validation_harvard(with_up)x4.h5
++  harvard_x8_train_path: data/Harvard_x8/train_harvard(with_up)x8.h5
++  harvard_x8_val_path: data/Harvard_x8/validation_harvard(with_up)x8.h5
++network_configs:
++  in_chan: 31
++logger_config:
++  base_path: runs/MIMO_SST_harvard_x8/
++  name: MIM_SST
++  file_mode: w
++task: sharpening
++metric_name_for_save:
++  sharpening: SAM
+diff --git a/configs/huggingface/accelerate.yaml b/configs/huggingface/accelerate.yaml
+index f1d64aa..3115228 100755
+--- a/configs/huggingface/accelerate.yaml
++++ b/configs/huggingface/accelerate.yaml
+@@ -13,7 +13,7 @@ machine_rank: null
+ main_process_ip: null
+ main_process_port: null
+ main_training_function: main
+-# mixed_precision: bf16 # fp16 
++mixed_precision: bf16
+ num_machines: 1
+ num_processes: 1
+ use_cpu: false
+\ No newline at end of file
+diff --git a/configs/lformer_cave_x4_relaunch.yaml b/configs/lformer_cave_x4_relaunch.yaml
+new file mode 100644
+index 0000000..4d1ac1b
+--- /dev/null
++++ b/configs/lformer_cave_x4_relaunch.yaml
+@@ -0,0 +1,42 @@
++optimizer:
++  name: adamw
++  lr: 0.0003
++  weight_decay: 1.0e-06
++lr_scheduler:
++  name: cos_anneal_restart_reduce
++  T_0: 100
++  T_mult: 2
++  lr_mult: 0.5
++  eta_min: 1.0e-06
++max_norm: 0.03
++ema_decay: 0.999
++path:
++  wv3_train_path: <your_path>/train_data/
++  wv3_val_path: <your_path>/val_data/
++  gf2_train_path: <your_path>/train_data/
++  gf2_val_path: <your_path>/val_data/
++  cave_x4_train_path: data/cave_x4/train_cave(with_up)x4.h5
++  cave_x4_val_path: data/cave_x4/validation_cave(with_up)x4.h5
++  cave_x8_train_path: data/cave_x8/train_cave(with_up)x8.h5
++  cave_x8_val_path: data/cave_x8/validation_cave(with_up)x8.h5
++network_configs:
++  lformer:
++    pan_dim: 3
++    lms_dim: 31
++    attn_dim: 64
++    hp_dim: 64
++    n_stage: 5
++    patch_merge: false
++    crop_batch_size: 64
++    patch_size_list:
++    - 16
++    - 64
++    - 64
++    scale: 4
++logger_config:
++  base_path: runs/lformer_cave_x4/
++  name: lformer
++  file_mode: w
++task: sharpening
++metric_name_for_save:
++  sharpening: SAM
+diff --git a/configs/lformer_cave_x8_relaunch.yaml b/configs/lformer_cave_x8_relaunch.yaml
+new file mode 100644
+index 0000000..6d78916
+--- /dev/null
++++ b/configs/lformer_cave_x8_relaunch.yaml
+@@ -0,0 +1,42 @@
++optimizer:
++  name: adamw
++  lr: 0.0003
++  weight_decay: 1.0e-06
++lr_scheduler:
++  name: cos_anneal_restart_reduce
++  T_0: 100
++  T_mult: 2
++  lr_mult: 0.5
++  eta_min: 1.0e-06
++max_norm: 0.03
++ema_decay: 0.999
++path:
++  wv3_train_path: <your_path>/train_data/
++  wv3_val_path: <your_path>/val_data/
++  gf2_train_path: <your_path>/train_data/
++  gf2_val_path: <your_path>/val_data/
++  cave_x4_train_path: data/cave_x4/train_cave(with_up)x4.h5
++  cave_x4_val_path: data/cave_x4/validation_cave(with_up)x4.h5
++  cave_x8_train_path: data/cave_x8/train_cave(with_up)x8.h5
++  cave_x8_val_path: data/cave_x8/validation_cave(with_up)x8.h5
++network_configs:
++  lformer:
++    pan_dim: 3
++    lms_dim: 31
++    attn_dim: 64
++    hp_dim: 64
++    n_stage: 5
++    patch_merge: false
++    crop_batch_size: 64
++    patch_size_list:
++    - 16
++    - 64
++    - 64
++    scale: 8
++logger_config:
++  base_path: runs/lformer_cave_x8/
++  name: lformer
++  file_mode: w
++task: sharpening
++metric_name_for_save:
++  sharpening: SAM
+diff --git a/configs/lformer_config.yaml b/configs/lformer_config.yaml
+index ae864e0..e67d4ef 100755
+--- a/configs/lformer_config.yaml
++++ b/configs/lformer_config.yaml
+@@ -1,41 +1,40 @@
+ optimizer:
+-  name: "adamw"
+-  lr: !!float 3e-4
+-  weight_decay: !!float 1e-6
+-
++  name: adamw
++  lr: 0.0003
++  weight_decay: 1.0e-06
+ lr_scheduler:
+-  name: 'cos_anneal_restart_reduce'
++  name: cos_anneal_restart_reduce
+   T_0: 100
+   T_mult: 2
+   lr_mult: 0.5
+-  eta_min: !!float 1e-6
+-
++  eta_min: 1.0e-06
+ max_norm: 0.03
+ ema_decay: 0.999
+-
+ path:
+   wv3_train_path: <your_path>/train_data/
+   wv3_val_path: <your_path>/val_data/
+-
+   gf2_train_path: <your_path>/train_data/
+   gf2_val_path: <your_path>/val_data/
+-
+-  cave_x4_train_path: <your_path>/train_data/
+-  cave_x4_val_path: <your_path>/val_data/
+-
++  cave_x4_train_path: data/cave_x4/train_cave(with_up)x4.h5
++  cave_x4_val_path: data/cave_x4/validation_cave(with_up)x4.h5
+ network_configs:
+   lformer:
+-    pan_dim: 1
+-    lms_dim: 4
++    pan_dim: 3
++    lms_dim: 31
+     attn_dim: 64
+     hp_dim: 64
+     n_stage: 5
+-    patch_merge: yes
++    patch_merge: false
+     crop_batch_size: 64
+-    patch_size_list: [16, 64, 64]
++    patch_size_list:
++    - 16
++    - 64
++    - 64
+     scale: 4
+-
+ logger_config:
+   base_path: ./log_file/
+   name: lformer
+   file_mode: w
++task: sharpening
++metric_name_for_save:
++  sharpening: SAM
+diff --git a/configs/lformer_harvard_x4_relaunch.yaml b/configs/lformer_harvard_x4_relaunch.yaml
+new file mode 100644
+index 0000000..05b71b9
+--- /dev/null
++++ b/configs/lformer_harvard_x4_relaunch.yaml
+@@ -0,0 +1,42 @@
++optimizer:
++  name: adamw
++  lr: 0.0003
++  weight_decay: 1.0e-06
++lr_scheduler:
++  name: cos_anneal_restart_reduce
++  T_0: 100
++  T_mult: 2
++  lr_mult: 0.5
++  eta_min: 1.0e-06
++max_norm: 0.03
++ema_decay: 0.999
++path:
++  wv3_train_path: <your_path>/train_data/
++  wv3_val_path: <your_path>/val_data/
++  gf2_train_path: <your_path>/train_data/
++  gf2_val_path: <your_path>/val_data/
++  cave_x4_train_path: data/cave_x4/train_cave(with_up)x4.h5
++  cave_x4_val_path: data/cave_x4/validation_cave(with_up)x4.h5
++  harvard_x4_train_path: data/Harvard_x4/train_harvard(with_up)x4.h5
++  harvard_x4_val_path: data/Harvard_x4/validation_harvard(with_up)x4.h5
++network_configs:
++  lformer:
++    pan_dim: 3
++    lms_dim: 31
++    attn_dim: 64
++    hp_dim: 64
++    n_stage: 5
++    patch_merge: false
++    crop_batch_size: 64
++    patch_size_list:
++    - 16
++    - 64
++    - 64
++    scale: 4
++logger_config:
++  base_path: runs/lformer_harvard_x4/
++  name: lformer
++  file_mode: w
++task: sharpening
++metric_name_for_save:
++  sharpening: SAM
+diff --git a/configs/lformer_harvard_x8_relaunch.yaml b/configs/lformer_harvard_x8_relaunch.yaml
+new file mode 100644
+index 0000000..81bfba7
+--- /dev/null
++++ b/configs/lformer_harvard_x8_relaunch.yaml
+@@ -0,0 +1,42 @@
++optimizer:
++  name: adamw
++  lr: 0.0003
++  weight_decay: 1.0e-06
++lr_scheduler:
++  name: cos_anneal_restart_reduce
++  T_0: 100
++  T_mult: 2
++  lr_mult: 0.5
++  eta_min: 1.0e-06
++max_norm: 0.03
++ema_decay: 0.999
++path:
++  wv3_train_path: <your_path>/train_data/
++  wv3_val_path: <your_path>/val_data/
++  gf2_train_path: <your_path>/train_data/
++  gf2_val_path: <your_path>/val_data/
++  cave_x4_train_path: data/cave_x4/train_cave(with_up)x4.h5
++  cave_x4_val_path: data/cave_x4/validation_cave(with_up)x4.h5
++  harvard_x8_train_path: data/Harvard_x8/train_harvard(with_up)x8.h5
++  harvard_x8_val_path: data/Harvard_x8/validation_harvard(with_up)x8.h5
++network_configs:
++  lformer:
++    pan_dim: 3
++    lms_dim: 31
++    attn_dim: 64
++    hp_dim: 64
++    n_stage: 5
++    patch_merge: false
++    crop_batch_size: 64
++    patch_size_list:
++    - 16
++    - 64
++    - 64
++    scale: 8
++logger_config:
++  base_path: runs/lformer_harvard_x8/
++  name: lformer
++  file_mode: w
++task: sharpening
++metric_name_for_save:
++  sharpening: SAM
+diff --git a/model/LFormer.py b/model/LFormer.py
+index b1536d9..c30c343 100755
+--- a/model/LFormer.py
++++ b/model/LFormer.py
+@@ -7,6 +7,7 @@ import sys
+ sys.path.append('./')
+ 
+ from model.base_model import register_model, BaseModel
++from utils.network_utils import get_local
+ 
+ 
+ def exists(x):
+diff --git a/model/__init__.py b/model/__init__.py
+index 062cec6..b86ff8f 100755
+--- a/model/__init__.py
++++ b/model/__init__.py
+@@ -1,139 +1,142 @@
+-import os
+-import sys
+-import importlib
+-from importlib.util import find_spec, LazyLoader, module_from_spec
+-
+-sys.path.append(os.path.dirname(__file__))
+-
+-## torch dynamo setting
+-import torch
+-torch.set_float32_matmul_precision('high')
+-torch._dynamo.config.cache_size_limit = 64
+-print('torch._dynamo.config.cache_size_limit:', torch._dynamo.config.cache_size_limit)
+-
+-## suppress warnings
+-import warnings
+-warnings.filterwarnings("ignore", module="torch.utils")
+-warnings.filterwarnings("ignore", module="deepspeed.accelerator")
+-
+-
+-## register all models
+-from model.base_model import MODELS, BaseModel, PatchMergeModule
+-from utils import easy_logger
+-
+-logger = easy_logger(func_name='model_registry')
+-
+-__all__ = [
+-    'MODELS',
+-    'BaseModel',
+-    'build_network',
+-    'lazy_load_network'
+-]
+-
+-_all_modules = [
+-    'LEMamba',
+-    'LFormer'
+-]
+-
+-_all_model_class_name = [
+-    'LEMambaNet',
+-    'AttnFuseMain'
+-]
+-
+-assert len(_all_modules) == len(_all_model_class_name), 'length of modules and registry names should be the same'
+-
+-_module_network_dict = {k: v for k, v in zip(_all_modules, _all_model_class_name)}
+-
+-
+-def _lazy_load_module():
+-    lazy_loader_dict = {}
+-    for module_name, class_name in _module_network_dict.items():
+-        spec = find_spec(module_name)
+-        if spec is not None:
+-            spec.loader = LazyLoader(spec.loader)
+-            module = module_from_spec(spec)
+-            spec.loader.exec_module(module)
+-            lazy_loader_dict[f'{module_name}.{class_name}'] = module
+-        else:
+-            raise ValueError(f'Module: {module_name} not found')
+-    return lazy_loader_dict
+-            
+-LAZY_LOADER_DICT = _lazy_load_module()
+-
+-def _active_load_module(module_name, model_class_name):
+-    dict_name = f'{module_name}.{model_class_name}'
+-    if dict_name in LAZY_LOADER_DICT:
+-        logger.info(f'loading {dict_name}')
+-        module = LAZY_LOADER_DICT[dict_name]
+-        return getattr(module, model_class_name)
+-    else:
+-        logger.critical(f'{dict_name} not found in LAZY_LOADER_DICT')
+-        raise ValueError(f'{dict_name} not found in LAZY_LOADER_DICT')
+-
+-
+-
+-
+-# FIXME: other importing behavior, now use lazy loading strategy in `lazy_load_network` method
+-# or just input `-c config.yaml -m model_cls_path` in `accelerate_run_main.py`
+-# ==============================================
+-# register all models
+-from .LEMamba import LEMambaNet
+-from .LFormer import AttnFuseMain
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-# ==============================================
+-
+-
+-def import_model_from_name(name):
+-    module = importlib.import_module(name, package='model')
+-    model_cls = getattr(module, name)
+-    return model_cls
+-
+-
+-# FIXME
+-#! old loading method, will be deprecated
+-def build_network(model_name: str=None, **kwargs) -> BaseModel:
+-    """
+-    build network from model name and kwargs
+-    
+-    """
+-    
+-    assert model_name is not None, 'model_name is not specified'
+-    try:
+-        net = MODELS.get(model_name)
+-    except:
+-        try:
+-            net = import_model_from_name(model_name)
+-        except:
+-            net = MODELS.get(model_name.split('.')[-1])
+-        
+-    assert net is not None, f'no model named {model_name} is registered'
+-    
+-    return net(**kwargs)
+-
+-def lazy_load_network(module_name: str=None,
+-                      model_class_name:str=None, **kwargs) -> BaseModel:
+-    """
+-    lazy load model from module_name and registry_model_name
+-    
+-    """
+-    
+-    assert module_name is not None, 'module_name is not specified'
+-    assert model_class_name is not None,'model_class_name is not specified'
+-    
+-    return _active_load_module(module_name, model_class_name)(**kwargs)
+-
+-
++import os
++import sys
++import importlib
++from importlib.util import find_spec, LazyLoader, module_from_spec
++
++sys.path.append(os.path.dirname(__file__))
++
++## torch dynamo setting
++import torch
++torch.set_float32_matmul_precision('high')
++torch._dynamo.config.cache_size_limit = 64
++print('torch._dynamo.config.cache_size_limit:', torch._dynamo.config.cache_size_limit)
++
++## suppress warnings
++import warnings
++warnings.filterwarnings("ignore", module="torch.utils")
++warnings.filterwarnings("ignore", module="deepspeed.accelerator")
++
++
++## register all models
++from model.base_model import MODELS, BaseModel, PatchMergeModule
++from utils import easy_logger
++
++logger = easy_logger(func_name='model_registry')
++
++__all__ = [
++    'MODELS',
++    'BaseModel',
++    'build_network',
++    'lazy_load_network'
++]
++
++_all_modules = [
++    'LEMamba',
++    'LFormer'
++]
++
++_all_model_class_name = [
++    'LEMambaNet',
++    'AttnFuseMain'
++]
++
++assert len(_all_modules) == len(_all_model_class_name), 'length of modules and registry names should be the same'
++
++_module_network_dict = {k: v for k, v in zip(_all_modules, _all_model_class_name)}
++
++
++def _lazy_load_module():
++    lazy_loader_dict = {}
++    for module_name, class_name in _module_network_dict.items():
++        spec = find_spec(module_name)
++        if spec is not None:
++            spec.loader = LazyLoader(spec.loader)
++            module = module_from_spec(spec)
++            spec.loader.exec_module(module)
++            lazy_loader_dict[f'{module_name}.{class_name}'] = module
++        else:
++            raise ValueError(f'Module: {module_name} not found')
++    return lazy_loader_dict
++            
++LAZY_LOADER_DICT = _lazy_load_module()
++
++def _active_load_module(module_name, model_class_name):
++    dict_name = f'{module_name}.{model_class_name}'
++    if dict_name in LAZY_LOADER_DICT:
++        logger.info(f'loading {dict_name}')
++        module = LAZY_LOADER_DICT[dict_name]
++        return getattr(module, model_class_name)
++    else:
++        logger.critical(f'{dict_name} not found in LAZY_LOADER_DICT')
++        raise ValueError(f'{dict_name} not found in LAZY_LOADER_DICT')
++
++
++
++
++# FIXME: other importing behavior, now use lazy loading strategy in `lazy_load_network` method
++# or just input `-c config.yaml -m model_cls_path` in `accelerate_run_main.py`
++# ==============================================
++# register all models
++from .LEMamba import LEMambaNet
++from .LFormer import AttnFuseMain
++from . import FeINFN as _m_FeINFN  # registers "FeINFN"
++from . import reciprocal_transformer as _m_dct  # registers "dct"
++from . import MIMO_SST as _m_mimo  # registers "MIMO_SST"
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++# ==============================================
++
++
++def import_model_from_name(name):
++    module = importlib.import_module(name, package='model')
++    model_cls = getattr(module, name)
++    return model_cls
++
++
++# FIXME
++#! old loading method, will be deprecated
++def build_network(model_name: str=None, **kwargs) -> BaseModel:
++    """
++    build network from model name and kwargs
++    
++    """
++    
++    assert model_name is not None, 'model_name is not specified'
++    try:
++        net = MODELS.get(model_name)
++    except:
++        try:
++            net = import_model_from_name(model_name)
++        except:
++            net = MODELS.get(model_name.split('.')[-1])
++        
++    assert net is not None, f'no model named {model_name} is registered'
++    
++    return net(**kwargs)
++
++def lazy_load_network(module_name: str=None,
++                      model_class_name:str=None, **kwargs) -> BaseModel:
++    """
++    lazy load model from module_name and registry_model_name
++    
++    """
++    
++    assert module_name is not None, 'module_name is not specified'
++    assert model_class_name is not None,'model_class_name is not specified'
++    
++    return _active_load_module(module_name, model_class_name)(**kwargs)
++
++
+diff --git a/model/reciprocal_transformer.py b/model/reciprocal_transformer.py
+index 14f0df1..beefba2 100755
+--- a/model/reciprocal_transformer.py
++++ b/model/reciprocal_transformer.py
+@@ -1310,6 +1310,7 @@ class DCT(BaseModel):
+         super(DCT, self).__init__()
+         kernel_size = 3
+         self.up_factor = upscale_factor
++        self.patch_merge = False  # our val uses 64x64 patches; no patch-merge chopping needed
+ 
+         self.headX = nn.Conv2d(n_colors, n_feats, kernel_size, stride=1, padding=3 // 2)
+         self.headY = nn.Sequential(
+diff --git a/task_datasets/HISR.py b/task_datasets/HISR.py
+index d93fac3..ce6c59f 100644
+--- a/task_datasets/HISR.py
++++ b/task_datasets/HISR.py
+@@ -1,13 +1,100 @@
++import os
+ import time
+ from typing import Union
+ import matplotlib.pyplot as plt
++import numpy as np
+ import torch
++import torch.nn.functional as F
+ import torch.utils.data as data
+ import torchvision.transforms as T
+ import h5py
+ import random
+ from typing import List, Tuple, Optional, Callable
+ 
++# ---------------------------------------------------------------------------
++# LSO-protocol gaussian degradation (regenerate LR-HSI + HSI_up on the fly).
++# Mirrors lso/tools/dataset.py:DatasetFromHdf5.H_z and SpecSolver's
++# data/LSO_H5_Dataset.py. Gated by env LSO_REGENERATE_LRHSI=1 so default
++# (bicubic-stored h5) behaviour is unchanged unless the LSO protocol is asked for.
++#   sigma = 0.5 * sf,  ksize = 2*ceil(3*sigma)+1,  circular-conv blur, stride-sf decimate.
++# Uses the authoritative LSO Pypher.psf2otf (NumPy-2.0 safe) loaded by path.
++# ---------------------------------------------------------------------------
++import importlib.util as _ilu
++_PYPHER_PATH = os.environ.get("LSO_PYPHER", "")
++try:
++    _spec = _ilu.spec_from_file_location("lso_pypher_emif", _PYPHER_PATH)
++    _LSO_PYPHER = _ilu.module_from_spec(_spec)
++    _spec.loader.exec_module(_LSO_PYPHER)
++except Exception as _e:  # pragma: no cover
++    _LSO_PYPHER = None
++    print(f"[LSO-DEGRAD] WARNING: could not load LSO Pypher from {_PYPHER_PATH}: {_e}")
++
++
++def _lso_gaussian_otf(sf, H, W):
++    import cv2
++    sigma = 0.5 * float(sf)
++    ksize = 2 * int(np.ceil(3 * sigma)) + 1
++    psf = np.multiply(cv2.getGaussianKernel(ksize, sigma),
++                      (cv2.getGaussianKernel(ksize, sigma)).T)
++    fft_B = _LSO_PYPHER.psf2otf(psf, [H, W])
++    Bc = torch.from_numpy(fft_B.copy()).to(torch.complex64)[None, None, ...]
++    return Bc, sigma, ksize
++
++
++def _composed_otf(sf, H, W):
++    """Composed complex PSF (anisotropic gaussian * motion blur) -> OTF, matches lso/tools/dataset.py."""
++    import math as _m
++    from scipy.signal import convolve2d as _cv
++    Kk = 21; cen = Kk // 2
++    ax = np.arange(Kk) - cen; xx, yy = np.meshgrid(ax, ax)
++    sx, sy, th = 3.0, 1.2, _m.radians(30); c, sgn = _m.cos(th), _m.sin(th)
++    xr = c * xx + sgn * yy; yr = -sgn * xx + c * yy
++    ag = np.exp(-0.5 * ((xr / sx) ** 2 + (yr / sy) ** 2)); ag = ag / ag.sum()
++    mo = np.zeros((Kk, Kk)); L = 7; cm, sm = _m.cos(_m.radians(45)), _m.sin(_m.radians(45))
++    for t in np.linspace(-(L - 1) / 2, (L - 1) / 2, L * 4):
++        xi = int(round(cen + t * cm)); yi = int(round(cen + t * sm))
++        if 0 <= xi < Kk and 0 <= yi < Kk: mo[yi, xi] += 1.0
++    mo = mo / mo.sum(); psf = _cv(ag, mo, mode="same"); psf = psf / psf.sum()
++    fft_B = _LSO_PYPHER.psf2otf(psf, [H, W])
++    Bc = torch.from_numpy(fft_B.copy()).to(torch.complex64)[None, None, ...]
++    print(f"[CX-DEGRAD] composed anisotropic(3.0,1.2,30)*motion(7,45) PSF, sf={sf}", flush=True)
++    return Bc, 0.0, Kk
++
++
++def _lso_Hz(gt_chw, sf, Bc):
++    """gt:(C,H,W) -> gaussian-blur + stride-sf downsample -> (C,h,w) real."""
++    z = gt_chw.unsqueeze(0)
++    f = torch.fft.fft2(z, dim=(-2, -1))
++    Hz = torch.fft.ifft2(f * Bc, dim=(-2, -1))
++    x = Hz[:, :, 0::sf, 0::sf].real
++    return x.squeeze(0)
++
++
++def lso_regenerate_lr_and_up(gt, sf):
++    """gt:(N,C,H,W) float -> (LRHSI (N,C,H/sf,W/sf), HSI_up (N,C,H,W)) under LSO gaussian protocol.
++    HSI_up = bicubic upsample of the gaussian LR back to (H,W) — same as eval_lso / DatasetFromHdf5."""
++    if _LSO_PYPHER is None:
++        raise RuntimeError("LSO Pypher unavailable; cannot regenerate gaussian LR.")
++    N, C, H, W = gt.shape
++    if os.environ.get("LSO_COMPLEX_DEGRAD", "0") == "1":
++        Bc, sigma, ksize = _composed_otf(sf, H, W)
++    else:
++        Bc, sigma, ksize = _lso_gaussian_otf(sf, H, W)
++    print(f"[LSO-DEGRAD] regenerate LR+HSI_up: GT={tuple(gt.shape)} sf={sf} sigma={sigma} ksize={ksize} ...",
++          flush=True)
++    lr = torch.empty((N, C, H // sf, W // sf), dtype=torch.float32)
++    with torch.no_grad():
++        for i in range(N):
++            lr[i] = _lso_Hz(gt[i], sf, Bc)
++            if i % 500 == 0 and i > 0:
++                print(f"[LSO-DEGRAD] {i}/{N}", flush=True)
++        if os.environ.get("LSO_COMPLEX_DEGRAD", "0") == "1":
++            lr = lr.clamp_min(1e-6).pow(float(os.environ.get("LSO_CX_GAMMA", "0.6")))
++        up = F.interpolate(lr, size=(H, W), mode="bicubic", align_corners=False)
++    print(f"[LSO-DEGRAD] done. LR={tuple(lr.shape)} HSI_up={tuple(up.shape)}", flush=True)
++    return lr, up
++
++
+ def default_dataset_fn(*x):
+     return x[0]
+ 
+@@ -132,6 +219,22 @@ class HISRDatasets(data.Dataset):
+                 data.append(
+                     self.dataset_fn(torch.tensor(file[k][:], dtype=torch.float32)),
+                 )
++            # ---- LSO gaussian protocol: regenerate LR + HSI_up from GT on the fly ----
++            # (default off; set env LSO_REGENERATE_LRHSI=1 to make emif numbers comparable
++            #  to the LSO paper table — overrides the stored bicubic LRHSI/HSI_up.)
++            if (not full) and os.environ.get("LSO_REGENERATE_LRHSI", "0") == "1":
++                gt = data[0]
++                lr_stored = data[1]
++                sf = int(round(gt.shape[-1] / lr_stored.shape[-1]))
++                print(f"[LSO-DEGRAD] LSO_REGENERATE_LRHSI=1 -> overriding stored LRHSI/HSI_up "
++                      f"(inferred sf={sf} from GT {tuple(gt.shape)} / LRHSI {tuple(lr_stored.shape)})",
++                      flush=True)
++                lr_new, up_new = lso_regenerate_lr_and_up(gt, sf)
++                data[1] = lr_new   # LRHSI
++                data[3] = up_new   # HSI_up
++            elif full and os.environ.get("LSO_REGENERATE_LRHSI", "0") == "1":
++                print("[LSO-DEGRAD] WARNING: full_res mode has no GT; cannot regenerate gaussian LR. "
++                      "Using stored LRHSI/HSI_up.", flush=True)
+             if rgb_to_bgr:
+                 print("warning: rgb to bgr, for testing generalization only.")
+                 # rgb -> bgr
+diff --git a/utils/optim_utils.py b/utils/optim_utils.py
+index e01c653..b81fc89 100755
+--- a/utils/optim_utils.py
++++ b/utils/optim_utils.py
+@@ -1,247 +1,256 @@
+-from typing import Iterable, Optional, Union
+-import weakref
+-import numpy as np
+-import torch
+-import torch.nn as nn
+-import torch.optim as optim
+-from torch.optim.lr_scheduler import (
+-    CosineAnnealingLR,
+-    MultiStepLR,
+-    CosineAnnealingWarmRestarts,
+-    ReduceLROnPlateau,
+-)
+-import accelerate
+-import torch_ema
+-import deepspeed
+-from deepspeed.runtime.zero import GatheredParameters
+-
+-import sys
+-sys.path.append('./')
+-from utils.misc import is_main_process
+-
+-
+-class IdentityScheduler(torch.optim.lr_scheduler._LRScheduler):
+-    # a placeholder for lr_scheduler or weight_decay_scheduler
+-    def __init__(self, optim, **kwargs):
+-        self.optim = optim
+-        self.kwargs = kwargs
+-
+-    def step(self, *args, **kwargs):
+-        pass
+-
+-    def state_dict(self):
+-        return self.kwargs
+-    
+-    def load_state_dict(self, state_dict):
+-        pass
+-
+-def cosine_scheduler(
+-    base_value, final_value, epochs, niter_per_ep, warmup_epochs=0, start_warmup_value=0
+-):
+-    """
+-    copy from DINO. manually set learning lr every iteration.
+-    note that there is only half epoch of cosine, which means learning rate will not
+-    go back to the original.
+-    :param base_value:
+-    :param final_value:
+-    :param epochs:
+-    :param niter_per_ep:
+-    :param warmup_epochs:
+-    :param start_warmup_value:
+-    :return:
+-    """
+-    warmup_schedule = np.array([])
+-    warmup_iters = warmup_epochs * niter_per_ep
+-    if warmup_epochs > 0:
+-        warmup_schedule = np.linspace(start_warmup_value, base_value, warmup_iters)
+-
+-    iters = np.arange(epochs * niter_per_ep - warmup_iters)
+-    schedule = final_value + 0.5 * (base_value - final_value) * (
+-        1 + np.cos(np.pi * iters / len(iters))
+-    )
+-
+-    schedule = np.concatenate((warmup_schedule, schedule))
+-    assert len(schedule) == epochs * niter_per_ep
+-    return schedule
+-
+-
+-class LinearWarmupScheduler:
+-    def __init__(self, opt: optim.Optimizer, init_value, warmup_value, warmup_epochs):
+-        self.opt = opt
+-        self.init_value = init_value
+-        self.warmup_value = warmup_value
+-        self.warmup_epochs = warmup_epochs
+-        self.values = np.linspace(init_value, warmup_value, warmup_epochs)
+-        self.now_index = 0
+-
+-    def step(self):
+-        self.opt.param_groups[0]["lr"] = self.values[self.now_index]
+-        self.now_index += 1
+-        
+-        
+-class CosineAnnealingWarmRestartsReduce(CosineAnnealingWarmRestarts):
+-    def __init__(self, opt: optim.Optimizer, T_0, T_mult=1, lr_mult=1, eta_min=0, last_epoch=-1):
+-        self.opt = opt
+-        self.lr_mult = lr_mult
+-        super().__init__(opt, T_0, T_mult, eta_min, last_epoch)
+-
+-    def step(self, epoch=None):
+-        super().step(epoch)
+-        
+-        if self.T_cur == self.T_i-1 and self.last_epoch != 0:
+-            # reduce the base lr
+-            for i in range(len(self.base_lrs)):
+-                self.base_lrs[i] *= self.lr_mult
+-                self.base_lrs[i] = max(self.base_lrs[i], self.eta_min)
+-                
+-                
+-def get_precision(mixed_precision):
+-    if mixed_precision == 'fp32' or mixed_precision == 'no':
+-        return torch.float32
+-    elif mixed_precision == 'fp16':
+-        return torch.float16
+-    elif mixed_precision == 'bf16':
+-        return torch.bfloat16
+-    else:
+-        raise ValueError(f"Invalid mixed precision value: {mixed_precision}")
+-                
+-
+-def get_scheduler(optim, **kwargs):
+-    """
+-    get lr_scheduler or weight_decay_scheduler
+-    Args:
+-        optim: optimizer
+-        **kwargs: a dict containing type of scheduler and its arguments
+-
+-    Returns: a scheduler
+-
+-    """
+-    name = kwargs["name"]
+-    kwargs.pop("name")
+-    if name == "cos_anneal":
+-        return CosineAnnealingLR(optim, **kwargs)
+-    elif name == "cos_anneal_restart":
+-        return CosineAnnealingWarmRestarts(optim, **kwargs)
+-    elif name == "cos_anneal_restart_reduce":
+-        return CosineAnnealingWarmRestartsReduce(optim, **kwargs)
+-    elif name == "multi_step":
+-        return MultiStepLR(optim, **kwargs)
+-    elif name == "plateau":
+-        return ReduceLROnPlateau(optim, **kwargs)
+-    elif name == "identity":
+-        return IdentityScheduler(optim, **kwargs)
+-    else:
+-        raise NotImplementedError
+-
+-
+-def get_optimizer(model: torch.nn.Module, params: "Iterable | dict", **kwargs):
+-    name = kwargs["name"]
+-    kwargs.pop("name")
+-    if name == "sgd":
+-        return optim.SGD(params, **kwargs)
+-    elif name == "adam":
+-        return optim.Adam(params, **kwargs)
+-    elif name == "adamw":
+-        return optim.AdamW(params, **kwargs)
+-    elif name == 'lion':
+-        from lion_pytorch import Lion
+-        return Lion(params, betas=(0.95, 0.98), use_triton=True, **kwargs) 
+-    elif name == 'fusedadam':
+-        return deepspeed.ops.adam.FusedAdam(params, **kwargs)
+-    elif name == 'schedulefree-adam':
+-        import schedulefree
+-        return schedulefree.AdamWScheduleFree(params, **kwargs)
+-    elif name == 'adam-mini':
+-        return Adam_mini(model, **kwargs)
+-    else:
+-        raise NotImplementedError(f'optimizer {name} not implemented')
+-    
+-def get_ema_model(parameters: Iterable[torch.nn.Parameter],
+-                  accelerator: accelerate.Accelerator=None,
+-                  **ema_kwargs):
+-    if accelerator is not None:
+-        if accelerator.state.deepspeed_plugin is not None:
+-            ema_model = DeepspeedEMA(parameters, **ema_kwargs)
+-            return ema_model
+-        
+-    ema_model = torch_ema.ema.ExponentialMovingAverage(model, **ema_kwargs)
+-    return ema_model
+-
+-
+-if __name__ == "__main__":
+-    import matplotlib.pyplot as plt
+-    import torch.optim as optim
+-    import torch.nn as nn
+-
+-    # init_lr = 1e-3
+-    # final_lr = 1e-6
+-    # epochs = 500
+-    # # nither_per_ep = int(np.ceil(3000 // 16))  # len(datasets) / batch_size
+-    # # warm_epochs = 80
+-    # # start_warmup_value = init_lr
+-    # # cos_sche = cosine_scheduler(
+-    # #     init_lr, final_lr, epochs, nither_per_ep, warm_epochs, start_warmup_value
+-    # # )
+-    # # plt.plot(list(map(lambda x: x / nither_per_ep, range(len(cos_sche)))), cos_sche)
+-    # # plt.show()
+-
+-    # # torch cosine annealing lr scheduler
+-    # net = nn.Sequential(nn.Linear(8, 64))
+-    # optimizer = optim.AdamW(net.parameters(), lr=init_lr)
+-    # # cos_sche2 = CosineAnnealingLR(optimizer, epochs - warm_epochs, final_lr)
+-    # cos_anneal_reduce_sche = CosineAnnealingWarmRestartsReduce(optimizer, 50, 2, 0.5, 1e-6, last_epoch=-1)
+-    
+-    # lr = []
+-    # for i in range(200, 500):
+-    #     l = optimizer.param_groups[0]["lr"]
+-    #     lr.append(l)
+-    #     # if i > warm_epochs:
+-    #     #     cos_sche2.step()
+-    #     cos_anneal_reduce_sche.step(i)
+-    # plt.plot(range(200, 500), lr)
+-    # # plt.show()
+-    # plt.savefig('cos_anneal_reduce.png')
+-    
+-    import accelerate
+-    from torch.utils.data import DataLoader, Dataset, TensorDataset
+-    
+-    accelerator = accelerate.Accelerator()
+-    model = torch.nn.Linear(3, 16)
+-    opt = optim.Adam(model.parameters(), lr=1e-3)
+-    dl = DataLoader(TensorDataset(*([torch.randn(16, 3)]*2)), batch_size=1)
+-    model, dl, opt = accelerator.prepare(model, dl, opt)
+-    
+-    ema_model = get_ema_model(list(model.parameters()), accelerator=accelerator, decay=0.9)
+-    
+-    accelerator.wait_for_everyone()
+-    
+-    if is_main_process():
+-        print('main process: set weight to zero weight \n')
+-        model.weight.data.zero_()
+-        model.bias.data.zero_()
+-        print(model.weight)
+-    else:
+-        import time
+-        time.sleep(2)
+-        # the other process
+-        print('other process: set weight to non-zero weight\n')
+-        print(ema_model.shadow_params)
+-        
+-    accelerator.wait_for_everyone()
+-    print('-----------------------------'*2, '\n')
+-    ema_model.update()
+-    
+-    # proc 0 is zeros but proc 1 is not,
+-    # so the ema_model should not be all zeros
+-    if is_main_process():
+-        print('main process')
+-        print(ema_model.shadow_params)
+-        print(model.weight)
+-        print('-----------------------------'*2, '\n')
+-        ema_model.restore(model.parameters())
+-        print(model.weight)
+-        print('-----------------------------'*2)
+-        
+-    
+-    
+-    
++from typing import Iterable, Optional, Union
++import weakref
++import numpy as np
++import torch
++import torch.nn as nn
++import torch.optim as optim
++from torch.optim.lr_scheduler import (
++    CosineAnnealingLR,
++    MultiStepLR,
++    CosineAnnealingWarmRestarts,
++    ReduceLROnPlateau,
++)
++import accelerate
++import torch_ema
++try:
++    import deepspeed
++except Exception:
++    deepspeed = None
++try:
++    from deepspeed.runtime.zero import GatheredParameters
++except Exception:
++    from contextlib import contextmanager as _cm
++    @_cm
++    def GatheredParameters(params=None, *a, **k):
++        yield
++
++import sys
++sys.path.append('./')
++from utils.misc import is_main_process
++
++
++class IdentityScheduler(torch.optim.lr_scheduler._LRScheduler):
++    # a placeholder for lr_scheduler or weight_decay_scheduler
++    def __init__(self, optim, **kwargs):
++        self.optim = optim
++        self.kwargs = kwargs
++
++    def step(self, *args, **kwargs):
++        pass
++
++    def state_dict(self):
++        return self.kwargs
++    
++    def load_state_dict(self, state_dict):
++        pass
++
++def cosine_scheduler(
++    base_value, final_value, epochs, niter_per_ep, warmup_epochs=0, start_warmup_value=0
++):
++    """
++    copy from DINO. manually set learning lr every iteration.
++    note that there is only half epoch of cosine, which means learning rate will not
++    go back to the original.
++    :param base_value:
++    :param final_value:
++    :param epochs:
++    :param niter_per_ep:
++    :param warmup_epochs:
++    :param start_warmup_value:
++    :return:
++    """
++    warmup_schedule = np.array([])
++    warmup_iters = warmup_epochs * niter_per_ep
++    if warmup_epochs > 0:
++        warmup_schedule = np.linspace(start_warmup_value, base_value, warmup_iters)
++
++    iters = np.arange(epochs * niter_per_ep - warmup_iters)
++    schedule = final_value + 0.5 * (base_value - final_value) * (
++        1 + np.cos(np.pi * iters / len(iters))
++    )
++
++    schedule = np.concatenate((warmup_schedule, schedule))
++    assert len(schedule) == epochs * niter_per_ep
++    return schedule
++
++
++class LinearWarmupScheduler:
++    def __init__(self, opt: optim.Optimizer, init_value, warmup_value, warmup_epochs):
++        self.opt = opt
++        self.init_value = init_value
++        self.warmup_value = warmup_value
++        self.warmup_epochs = warmup_epochs
++        self.values = np.linspace(init_value, warmup_value, warmup_epochs)
++        self.now_index = 0
++
++    def step(self):
++        self.opt.param_groups[0]["lr"] = self.values[self.now_index]
++        self.now_index += 1
++        
++        
++class CosineAnnealingWarmRestartsReduce(CosineAnnealingWarmRestarts):
++    def __init__(self, opt: optim.Optimizer, T_0, T_mult=1, lr_mult=1, eta_min=0, last_epoch=-1):
++        self.opt = opt
++        self.lr_mult = lr_mult
++        super().__init__(opt, T_0, T_mult, eta_min, last_epoch)
++
++    def step(self, epoch=None):
++        super().step(epoch)
++        
++        if self.T_cur == self.T_i-1 and self.last_epoch != 0:
++            # reduce the base lr
++            for i in range(len(self.base_lrs)):
++                self.base_lrs[i] *= self.lr_mult
++                self.base_lrs[i] = max(self.base_lrs[i], self.eta_min)
++                
++                
++def get_precision(mixed_precision):
++    if mixed_precision == 'fp32' or mixed_precision == 'no':
++        return torch.float32
++    elif mixed_precision == 'fp16':
++        return torch.float16
++    elif mixed_precision == 'bf16':
++        return torch.bfloat16
++    else:
++        raise ValueError(f"Invalid mixed precision value: {mixed_precision}")
++                
++
++def get_scheduler(optim, **kwargs):
++    """
++    get lr_scheduler or weight_decay_scheduler
++    Args:
++        optim: optimizer
++        **kwargs: a dict containing type of scheduler and its arguments
++
++    Returns: a scheduler
++
++    """
++    name = kwargs["name"]
++    kwargs.pop("name")
++    if name == "cos_anneal":
++        return CosineAnnealingLR(optim, **kwargs)
++    elif name == "cos_anneal_restart":
++        return CosineAnnealingWarmRestarts(optim, **kwargs)
++    elif name == "cos_anneal_restart_reduce":
++        return CosineAnnealingWarmRestartsReduce(optim, **kwargs)
++    elif name == "multi_step":
++        return MultiStepLR(optim, **kwargs)
++    elif name == "plateau":
++        return ReduceLROnPlateau(optim, **kwargs)
++    elif name == "identity":
++        return IdentityScheduler(optim, **kwargs)
++    else:
++        raise NotImplementedError
++
++
++def get_optimizer(model: torch.nn.Module, params: "Iterable | dict", **kwargs):
++    name = kwargs["name"]
++    kwargs.pop("name")
++    if name == "sgd":
++        return optim.SGD(params, **kwargs)
++    elif name == "adam":
++        return optim.Adam(params, **kwargs)
++    elif name == "adamw":
++        return optim.AdamW(params, **kwargs)
++    elif name == 'lion':
++        from lion_pytorch import Lion
++        return Lion(params, betas=(0.95, 0.98), use_triton=True, **kwargs) 
++    elif name == 'fusedadam':
++        return deepspeed.ops.adam.FusedAdam(params, **kwargs)
++    elif name == 'schedulefree-adam':
++        import schedulefree
++        return schedulefree.AdamWScheduleFree(params, **kwargs)
++    elif name == 'adam-mini':
++        return Adam_mini(model, **kwargs)
++    else:
++        raise NotImplementedError(f'optimizer {name} not implemented')
++    
++def get_ema_model(parameters: Iterable[torch.nn.Parameter],
++                  accelerator: accelerate.Accelerator=None,
++                  **ema_kwargs):
++    if accelerator is not None:
++        if accelerator.state.deepspeed_plugin is not None:
++            ema_model = DeepspeedEMA(parameters, **ema_kwargs)
++            return ema_model
++        
++    ema_model = torch_ema.ema.ExponentialMovingAverage(model, **ema_kwargs)
++    return ema_model
++
++
++if __name__ == "__main__":
++    import matplotlib.pyplot as plt
++    import torch.optim as optim
++    import torch.nn as nn
++
++    # init_lr = 1e-3
++    # final_lr = 1e-6
++    # epochs = 500
++    # # nither_per_ep = int(np.ceil(3000 // 16))  # len(datasets) / batch_size
++    # # warm_epochs = 80
++    # # start_warmup_value = init_lr
++    # # cos_sche = cosine_scheduler(
++    # #     init_lr, final_lr, epochs, nither_per_ep, warm_epochs, start_warmup_value
++    # # )
++    # # plt.plot(list(map(lambda x: x / nither_per_ep, range(len(cos_sche)))), cos_sche)
++    # # plt.show()
++
++    # # torch cosine annealing lr scheduler
++    # net = nn.Sequential(nn.Linear(8, 64))
++    # optimizer = optim.AdamW(net.parameters(), lr=init_lr)
++    # # cos_sche2 = CosineAnnealingLR(optimizer, epochs - warm_epochs, final_lr)
++    # cos_anneal_reduce_sche = CosineAnnealingWarmRestartsReduce(optimizer, 50, 2, 0.5, 1e-6, last_epoch=-1)
++    
++    # lr = []
++    # for i in range(200, 500):
++    #     l = optimizer.param_groups[0]["lr"]
++    #     lr.append(l)
++    #     # if i > warm_epochs:
++    #     #     cos_sche2.step()
++    #     cos_anneal_reduce_sche.step(i)
++    # plt.plot(range(200, 500), lr)
++    # # plt.show()
++    # plt.savefig('cos_anneal_reduce.png')
++    
++    import accelerate
++    from torch.utils.data import DataLoader, Dataset, TensorDataset
++    
++    accelerator = accelerate.Accelerator()
++    model = torch.nn.Linear(3, 16)
++    opt = optim.Adam(model.parameters(), lr=1e-3)
++    dl = DataLoader(TensorDataset(*([torch.randn(16, 3)]*2)), batch_size=1)
++    model, dl, opt = accelerator.prepare(model, dl, opt)
++    
++    ema_model = get_ema_model(list(model.parameters()), accelerator=accelerator, decay=0.9)
++    
++    accelerator.wait_for_everyone()
++    
++    if is_main_process():
++        print('main process: set weight to zero weight \n')
++        model.weight.data.zero_()
++        model.bias.data.zero_()
++        print(model.weight)
++    else:
++        import time
++        time.sleep(2)
++        # the other process
++        print('other process: set weight to non-zero weight\n')
++        print(ema_model.shadow_params)
++        
++    accelerator.wait_for_everyone()
++    print('-----------------------------'*2, '\n')
++    ema_model.update()
++    
++    # proc 0 is zeros but proc 1 is not,
++    # so the ema_model should not be all zeros
++    if is_main_process():
++        print('main process')
++        print(ema_model.shadow_params)
++        print(model.weight)
++        print('-----------------------------'*2, '\n')
++        ema_model.restore(model.parameters())
++        print(model.weight)
++        print('-----------------------------'*2)
++        
++    
++    
++    
+diff --git a/utils/save_checker.py b/utils/save_checker.py
+index 85cb96d..f5b20a2 100755
+--- a/utils/save_checker.py
++++ b/utils/save_checker.py
+@@ -63,9 +63,9 @@ class BestMetricSaveChecker:
+                     f'@avg_metrics_weights should have key {m} but got {avg_metrics_weights}'
+         
+         if check_order == 'up': 
+-            default_best_metric_val = -np.Inf
++            default_best_metric_val = -np.inf
+         elif check_order == 'down': 
+-            default_best_metric_val = np.Inf
++            default_best_metric_val = np.inf
+         else:
+             default_best_metric_val = 'none'
+ 
