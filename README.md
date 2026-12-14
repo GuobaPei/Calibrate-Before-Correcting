@@ -3,6 +3,7 @@
 # Calibrate Before Correcting: Test-Time Adaptation for Spatial–Spectral Fusion
 
 [![AAAI 2027](https://img.shields.io/badge/AAAI-2027-1f6feb?style=flat-square)](#citation)
+[![Supplementary PDF](https://img.shields.io/badge/Supplementary-PDF-555555?style=flat-square)](supplementary.pdf)
 [![License: MIT](https://img.shields.io/badge/License-MIT-7fbf3f?style=flat-square)](LICENSE)
 [![PyTorch](https://img.shields.io/badge/PyTorch-ee4c2c?style=flat-square&logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![Checkpoints](https://img.shields.io/badge/Checkpoints-v1.0-555555?style=flat-square)](https://github.com/GuobaPei/Calibrate-Before-Correcting/releases/tag/v1.0)
@@ -175,6 +176,8 @@ The module is called as `model(msi, lr_hsi)` and must return a `(1, 31, H, W)` t
 **ERGAS convention.** The prefactor is held at 100/4 for both scale factors so the ×4 and ×8 columns share an axis; the textbook ×8 value is half the printed number. `src/metrics.py` documents this.
 
 ## Supplementary diagnostics
+
+The paper's supplementary material, cited in the paper as "supplementary Table/Figure N", is [`supplementary.pdf`](supplementary.pdf).
 
 ```bash
 python -m src.diagnostics --config configs/composed_cave_x4.yaml --which all \
