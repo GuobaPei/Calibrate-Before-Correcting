@@ -8,7 +8,7 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-ee4c2c?style=flat-square&logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![Checkpoints](https://img.shields.io/badge/Checkpoints-v1.0-555555?style=flat-square)](https://github.com/GuobaPei/Calibrate-Before-Correcting/releases/tag/v1.0)
 
-**Jieyuan Pei**, Haokai Ding, Xin Yan, Wei Li, Jianwei Zheng, Honghui Xu
+**Jieyuan Pei**, Honghui Xu, Haokai Ding, Xin Yan, Wei Li, Jianwei Zheng
 
 </div>
 
@@ -209,7 +209,7 @@ Run one with, for example, `--which measurement_only`. The grid probes of the su
 ```bibtex
 @inproceedings{pei2027calibrate,
   title     = {Calibrate Before Correcting: Test-Time Adaptation for Spatial--Spectral Fusion},
-  author    = {Pei, Jieyuan and Ding, Haokai and Yan, Xin and Li, Wei and Zheng, Jianwei and Xu, Honghui},
+  author    = {Pei, Jieyuan and Xu, Honghui and Ding, Haokai and Yan, Xin and Li, Wei and Zheng, Jianwei},
   booktitle = {Proceedings of the AAAI Conference on Artificial Intelligence},
   year      = {2027}
 }
