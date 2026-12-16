@@ -6,9 +6,9 @@ dict, and returns the call that src/evaluate.py makes:
     fwd(msi, lr_hsi) -> (1, 31, H, W) prediction in [0, 1]
 
 Network classes, input conventions and tiling are the ones that produced the
-paper's numbers. ``repo`` is the network's code: the patched upstream checkout
-for the external backbones (baselines/README.md), and this repository's
-``lso/`` directory for EDSR, EDSR+adapter and LSO, which is the default.
+paper's numbers. ``repo`` is the network's code; by default the backbone's
+folder in ``third_party/`` (upstream code with our patch applied), and
+``lso/`` for EDSR, EDSR+adapter and LSO.
 
 Use one backbone per process: several upstream repositories share top-level
 package names (``model``, ``utils``, ``data``).
@@ -28,6 +28,9 @@ import torch.nn.functional as F
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEIGHTS_JSON = os.path.join(HERE, "weights.json")
 LSO_DIR = os.path.join(os.path.dirname(HERE), "lso")
+THIRD_PARTY = os.path.join(os.path.dirname(HERE), "third_party")
+CODE = {"lformer": "Efficient-MIF", "mimo": "Efficient-MIF", "feinfn": "Efficient-MIF",
+        "knlconv": "KNLNet", "otias": "OTIAS", "specsolver": "SpecSolver", "s3o": "S3O"}
 
 
 def entry(weights: str) -> dict:
@@ -53,7 +56,7 @@ def _load(model, weights, device, allow_missing=()):
 def _on_path(repo):
     repo = os.path.abspath(repo)
     if not os.path.isdir(repo):
-        raise FileNotFoundError(f"backbone code not found: {repo}; see baselines/README.md")
+        raise FileNotFoundError(f"backbone code not found: {repo}; see third_party/README.md")
     if repo not in sys.path:
         sys.path.insert(0, repo)
     return repo
@@ -197,4 +200,6 @@ def build(weights: str, repo: str | None = None, device="cpu"):
     e = entry(weights)
     if e["family"] not in BUILDERS:
         raise ValueError(f"{e['file']} is not a fusion backbone (family {e['family']!r})")
+    if repo is None and e["family"] in CODE:
+        repo = os.path.join(THIRD_PARTY, CODE[e["family"]])
     return BUILDERS[e["family"]](e, weights, repo, torch.device(device)), e

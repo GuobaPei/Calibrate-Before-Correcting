@@ -4,7 +4,7 @@
 #
 #   bash baselines/utal/run.sh <gaussian|composed> <benchmark> [gpu]
 #
-# Needs baselines/setup.sh (it fetches UTAL); the supplied-Gaussian x8 runs also need
+# UTAL's code is in third_party/UAL; the supplied-Gaussian x8 runs also need
 # `python baselines/make_x8.py data`. Outputs go to runs/utal/<protocol>_<benchmark>.
 set -euo pipefail
 TOP=$(cd "$(dirname "$0")/../.." && pwd)

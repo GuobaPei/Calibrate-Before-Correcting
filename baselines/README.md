@@ -4,15 +4,14 @@ This folder reproduces the trained rows of the paper: the nine fusion backbones 
 
 | Path | Contents |
 |---|---|
-| `setup.sh` | Clones each compared backbone at the commit we trained from and applies our patch |
-| `patches/` | One patch per upstream repository: the composed-protocol data path and the training scripts we ran |
+| `patches/` | Our changes to each upstream repository, already applied in [`../third_party/`](../third_party/README.md): the composed-protocol data path and the training scripts we ran |
 | `train.sh` | Retrains one backbone on one benchmark with the settings behind the released checkpoint |
 | `make_x8.py` | Builds the ×8 training files from the ×4 files of the benchmark release |
 | `adapters.py` | Rebuilds a released checkpoint and runs it through `src/evaluate.py` |
 | `utal/` | The UTAL control under both protocols: training, meta-training and evaluation ([below](#utal-control)) |
 | `weights.json` | Every released file: benchmark, SHA-256, parameter count, and the settings that rebuild the network |
 
-EDSR, EDSR+adapter and LSO share one code base, vendored in `../lso/` (MIT, from the LSO repository).
+The networks' code is in the repository: the seven external backbones and UTAL in [`../third_party/`](../third_party/README.md), at the commits we trained from with these patches applied; EDSR, EDSR+adapter and LSO in `../lso/` (MIT, from the LSO repository).
 
 ## Checkpoints
 
@@ -34,20 +33,18 @@ Not released: the supplied-Gaussian checkpoints of the seven external backbones,
 ## Reproduce a row
 
 1. Put the benchmark files of the LSO data release ([ModelScope](https://www.modelscope.cn/datasets/WeiLi419/Latent_Spectral_Operators_Cave_and_Harvard)) under `data/`, as in the main README. The ×8 configurations read the ×4 test files and rebuild the capture at ×8.
-2. Fetch the upstream code and the checkpoint you need.
+2. Fetch the checkpoint you need.
 3. Run the evaluation.
 
 ```bash
-bash baselines/setup.sh
 mkdir -p weights && curl -L -o weights/composed_otias_cave_x4.pth \
     https://github.com/GuobaPei/Calibrate-Before-Correcting/releases/download/v1.0/composed_otias_cave_x4.pth
 python -m src.evaluate --config configs/composed_cave_x4.yaml --device cuda \
     --set backbone.kind=baseline \
-    --set backbone.weights=weights/composed_otias_cave_x4.pth \
-    --set backbone.repo=third_party/OTIAS
+    --set backbone.weights=weights/composed_otias_cave_x4.pth
 ```
 
-`backbone.repo` is `third_party/Efficient-MIF` for LFormer, MIMO-SST and FeINFN, `third_party/KNLNet`, `third_party/OTIAS`, `third_party/SpecSolver` or `third_party/S3O`; leave it out for EDSR and LSO. Run one backbone per process, since several upstream repositories share package names. The adapters keep each network's own input order and the tiling the paper used (OTIAS 64-pixel tiles, KNLConv 256, EDSR and LSO 256 with stride 128, S³O 512 on Harvard).
+The adapter takes each network's code from its folder in `third_party/` (`lso/` for EDSR and LSO); `--set backbone.repo=<path>` points it elsewhere. Run one backbone per process, since several upstream repositories share package names. The adapters keep each network's own input order and the tiling the paper used (OTIAS 64-pixel tiles, KNLConv 256, EDSR and LSO 256 with stride 128, S³O 512 on Harvard).
 
 **Our check.** We ran this command for all 40 composed and supplied-Gaussian checkpoints (NVIDIA A30, PyTorch 2.4–2.5) and compared the means over the test scenes with the paper's runs. Open-loop MPSNR agrees to within 6×10⁻⁵ dB and corrected MPSNR to within 1.4×10⁻⁴ dB. On the composed runs, SAM agrees to within 1×10⁻⁴° and ERGAS to within 4×10⁻⁵, and calibration selects γ = 0.60 in all 36. Open-loop → corrected MPSNR (dB) from these runs:
 
@@ -67,7 +64,6 @@ python -m src.evaluate --config configs/composed_cave_x4.yaml --device cuda \
 ## Retrain
 
 ```bash
-bash baselines/setup.sh
 python baselines/make_x8.py data          # only for the x8 benchmarks
 bash baselines/train.sh otias cave_x4 0   # backbone, benchmark, GPU
 ```
@@ -84,7 +80,7 @@ bash baselines/train.sh otias cave_x4 0   # backbone, benchmark, GPU
 | SpecSolver | [weili419/SpecSolver](https://github.com/weili419/SpecSolver) | `00d1cb2` | none stated | 200 epochs, batch 50, lr 2e-4 | best test-split PSNR, the upstream protocol |
 | S³O | [GuobaPei/Selective-Spatial-Spectral-Operator](https://github.com/GuobaPei/Selective-Spatial-Spectral-Operator) | `381ff6f` | MIT | 200 epochs, batch 12, lr 6e-4 | best validation PSNR |
 
-Where an upstream repository states no licence, this repository carries only our patch, which applies to that repository at the listed commit; the checkpoints are our own training runs.
+`third_party/` holds each repository at the listed commit with our patch applied; that code keeps its authors' terms. The checkpoints are our own training runs.
 
 The patches leave the compared networks as published, with these exceptions:
 
@@ -96,7 +92,7 @@ The patches leave the compared networks as published, with these exceptions:
 
 The UTAL control keeps one fusion network frozen and corrects its output two ways: with UTAL's meta-trained corrector, run on its official 40-stage schedule, and with our method. The network is UTAL's ThreeBranch_Net, trained with UTAL's own recipe. Tables 1–2 report the control under the composed protocol; the appendix reports it under the supplied-Gaussian protocol.
 
-`setup.sh` fetches [UTAL](https://github.com/JiangtaoNie/UAL) at `1b4fd29` into `third_party/UAL`. The scripts in `utal/` import its modules unmodified. UTAL's repository states no licence, so this repository carries only our scripts.
+[UTAL](https://github.com/JiangtaoNie/UAL) at `1b4fd29` is in `../third_party/UAL`, unmodified; the scripts in `utal/` import its modules.
 
 | Script | Does |
 |---|---|
@@ -113,7 +109,6 @@ The two protocols differ in what UTAL trains on and in our correction:
 Score the released checkpoints, with the benchmark data as above:
 
 ```bash
-bash baselines/setup.sh
 for f in fusion adaptor; do
   curl -L -o weights/composed_utal_${f}_cave_x4.pth --create-dirs \
     https://github.com/GuobaPei/Calibrate-Before-Correcting/releases/download/v1.0/composed_utal_${f}_cave_x4.pth

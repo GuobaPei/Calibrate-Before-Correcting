@@ -1,0 +1,42 @@
+optimizer:
+  name: adamw
+  lr: 0.0003
+  weight_decay: 1.0e-06
+lr_scheduler:
+  name: cos_anneal_restart_reduce
+  T_0: 100
+  T_mult: 2
+  lr_mult: 0.5
+  eta_min: 1.0e-06
+max_norm: 0.03
+ema_decay: 0.999
+path:
+  wv3_train_path: <your_path>/train_data/
+  wv3_val_path: <your_path>/val_data/
+  gf2_train_path: <your_path>/train_data/
+  gf2_val_path: <your_path>/val_data/
+  cave_x4_train_path: data/cave_x4/train_cave(with_up)x4.h5
+  cave_x4_val_path: data/cave_x4/validation_cave(with_up)x4.h5
+  harvard_x8_train_path: data/Harvard_x8/train_harvard(with_up)x8.h5
+  harvard_x8_val_path: data/Harvard_x8/validation_harvard(with_up)x8.h5
+network_configs:
+  lformer:
+    pan_dim: 3
+    lms_dim: 31
+    attn_dim: 64
+    hp_dim: 64
+    n_stage: 5
+    patch_merge: false
+    crop_batch_size: 64
+    patch_size_list:
+    - 16
+    - 64
+    - 64
+    scale: 8
+logger_config:
+  base_path: runs/lformer_harvard_x8/
+  name: lformer
+  file_mode: w
+task: sharpening
+metric_name_for_save:
+  sharpening: SAM
