@@ -119,7 +119,9 @@ def _lso_family(e, weights, repo, device):
     # The adapter checkpoints predate the learnable residual_gamma; it keeps its init value.
     model = _load(build_lso_model(opt, device), weights, device, allow_missing=("residual_gamma",))
     sf = int(opt.sf)
-    return lambda msi, lr: _edge_tiles(model, msi, lr, sf)
+    fwd = lambda msi, lr: _edge_tiles(model, msi, lr, sf)
+    fwd.model = model  # experiments/what_to_adapt.py updates its weights at test time
+    return fwd
 
 
 def _efficient_mif(e, weights, repo, device):

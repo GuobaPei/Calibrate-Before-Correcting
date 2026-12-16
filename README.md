@@ -86,6 +86,7 @@ With every backbone corrected alike, calibrated EDSR still ranks first on all fo
 | `src/evaluate.py` | Main entry point |
 | `src/diagnostics.py` | Supplementary controls: wrong operator, hidden-scale sweep, step-size sweep, convergence, measurement-only calibration |
 | `src/selftest.py` | Correctness checks that need no data |
+| `experiments/` | The scripts behind supplementary Tables 2, 8 and 15: what the same objective buys on each target, operator families, LR-HSI noise |
 | `configs/` | One YAML per benchmark × protocol |
 | `assets/` | The CAVE/Harvard 31×3 spectral response used by the configs, and the README figures |
 | `baselines/` | Running and retraining the nine backbones and the UTAL control: checkpoint adapters, the training launcher, the UTAL scripts and our patches ([README](baselines/README.md)) |
@@ -100,13 +101,16 @@ No path is hard-coded: every path comes from a config file or a command-line arg
 | Paper result | Code |
 |---|---|
 | Tables 1–2; supplementary Table 10 (all 36 backbone–benchmark pairs) | `src/evaluate.py` with the [released checkpoints](#checkpoints); the wrong-operator column: `src/diagnostics.py`; the UTAL rows: `baselines/utal/` |
+| Supplementary Table 2 (what to adapt at test time) | `experiments/what_to_adapt.py` |
 | Supplementary Tables 3–4 (test-time cost, UTAL control) | `baselines/utal/` |
-| Supplementary Tables 5–6 (supplied-Gaussian) | Frozen and corrected EDSR+adapter rows: `configs/gaussian_*.yaml` with the `gaussian_edsr_adapter_*` checkpoints; the other methods' rows are the published numbers of the LSO paper |
+| Supplementary Tables 5–6 (supplied-Gaussian) | Frozen and corrected EDSR+adapter rows: `configs/gaussian_*.yaml` with the `gaussian_edsr_adapter_*` checkpoints; the test-time weight update row: `experiments/what_to_adapt.py`; the other methods' rows are the published numbers of the LSO paper |
 | Supplementary Tables 7 and 9, Figure 1 (hidden scale, iterations, step size) | `src/diagnostics.py` ([below](#supplementary-diagnostics)) |
+| Supplementary Table 8 (operator families) | `experiments/operator_families.py` |
 | Supplementary Tables 13–14 and the off-grid probe of Table 12 | `src/evaluate.py` with `--set degradation.…` and `calibration.gamma_candidates` |
+| Supplementary Table 15 (LR-HSI noise) | `experiments/noise.py` |
 | Supplementary Table 16, Figures 3–5 (ZY1-02D) | `realdata/zy1d.py` |
 
-Not in the repository: the scripts behind supplementary Table 2 and the weight-update rows of Tables 5–6 (`src/ttt.py` holds the update step), the Oracle column of Table 10, Table 8 (operator families), Table 11 (scene reliability), the held-out and gate probes of Table 12, and Table 15 (noise); the stored predictions of the seven external backbones in Figure 2; and the figure scripts.
+Not in the repository: the scripts behind the Oracle column of Table 10, Table 11 (scene reliability) and the held-out and gate probes of Table 12; the stored predictions of the seven external backbones in Figure 2; and the figure scripts.
 
 ## Checkpoints
 
@@ -208,6 +212,27 @@ python -m src.diagnostics --config configs/composed_cave_x4.yaml --which all \
 
 Run one with, for example, `--which measurement_only`. The grid probes of the supplement are config changes: `degradation.gamma` sets the generating exponent (`--set degradation.gamma=0.63`), and the `calibration.gamma_candidates` list in the YAML file sets the grid.
 
+### Supplementary experiments
+
+`experiments/` holds one script for each of three more supplementary tables; each docstring lists the paper's values.
+
+```bash
+python -m experiments.what_to_adapt --config configs/gaussian_cave_x4.yaml --device cuda \
+    --set backbone.kind=baseline --set backbone.weights=weights/gaussian_edsr_adapter_cave_x4.pth
+python -m experiments.operator_families --config configs/gaussian_cave_x4.yaml --device cuda \
+    --set backbone.kind=baseline --set backbone.weights=weights/gaussian_edsr_adapter_cave_x4.pth
+python -m experiments.noise --config configs/composed_cave_x4.yaml --device cuda --snr 40 \
+    --set backbone.kind=baseline --set backbone.weights=weights/composed_edsr_cave_x4.pth
+```
+
+| Script | Supplementary table | Runs |
+|---|---|---|
+| `what_to_adapt.py` | Table 2 (frozen, adapter update, all-weight update, MCC); the weight-update row of Tables 5–6 | the four `gaussian_*` configs; the paper's grid is `--steps 10,30,100 --lrs 5e-5,1e-4 --anchors 0.5,0` |
+| `operator_families.py` | Table 8 | `gaussian_cave_x4` for the ×4 rows, `gaussian_cave_x8` for the ×8 rows |
+| `noise.py` | Table 15 | the four `composed_*` configs with `--snr clean`, `40` and `30` |
+
+Run on the released checkpoints on one A30, they give back the paper's values: Table 2 and the weight-update rows of Tables 5–6 to within 7×10⁻⁵ dB MPSNR, with SAM and ERGAS as printed; Table 15 to within 9×10⁻⁵ dB, with the same selected γ in all 12 settings; Table 8 to within 0.008 dB and 0.6 points of Rec. In Table 8 the open-loop and true-PSF scores agree to the three decimals on record, and the kernel fits move the anisotropic and motion rows slightly. The seconds per scene in Table 2 depend on the machine.
+
 ## Real data
 
 `realdata/zy1d.py` runs the ZY1-02D experiment: both backbones, trained on simulated CAVE data, on a real satellite pair under Wald's protocol, with MCC and the two LR-only repairs, plus the band figures of the supplement. [`realdata/README.md`](realdata/README.md) lists the inputs and the expected table.
@@ -215,7 +240,7 @@ Run one with, for example, `--which measurement_only`. The grid probes of the su
 ## Notes
 
 - **With the `bicubic` backbone,** the estimated width comes out low and absolute MPSNR sits far below the paper's rows. Calibration fits the blur that the open-loop output still has to explain, and a bicubic output is already blurred; with a sharp output the same estimator is accurate (`src/selftest.py` recovers σ̂ = 1.9901 against a true 2.0). The correction gain remains large and positive.
-- **Test-time training** (`src/ttt.py`: 10 AdamW steps at lr 5e-5, anchor weight 0.5, weights restored after every scene) needs a backbone that exposes an adapter scope; `bicubic` has none.
+- **Test-time training** (`src/ttt.py`: 10 AdamW steps at lr 5e-5, anchor weight 0.5, applied per 256-pixel tile with the weights restored after every tile; `experiments/what_to_adapt.py` runs it) needs a backbone that exposes an adapter scope; `bicubic` has none.
 - **Determinism.** Seeds are fixed in the configs, the operators are FFT arithmetic, and calibration starts from a uniform kernel, so repeated runs give identical numbers.
 
 ## Citation
