@@ -6,7 +6,7 @@
 #     backbone:  edsr lso lformer mimo_sst feinfn knlconv otias specsolver s3o
 #     benchmark: cave_x4 cave_x8 harvard_x4 harvard_x8
 #
-# First run baselines/setup.sh; the x8 benchmarks also need
+# The code is in third_party/ (lso/ for EDSR and LSO); the x8 benchmarks also need
 # `python baselines/make_x8.py data`. Outputs go to runs/<backbone>/<benchmark>.
 set -euo pipefail
 TOP=$(cd "$(dirname "$0")/.." && pwd)
@@ -23,6 +23,11 @@ case $B in cave_*) D=cave; H=cave; TE=test_cave ;; harvard_*) D=Harvard; H=harva
   *) echo "unknown benchmark $B"; exit 64 ;; esac
 OUT=$TOP/runs/$BB/$B
 mkdir -p "$OUT"
+# the upstream training scripts read data/<benchmark> next to their code
+for d in "$T"/*/; do
+  mkdir -p "$d/data"
+  for b in cave_x4 cave_x8 Harvard_x4 Harvard_x8; do ln -sfn "$TOP/data/$b" "$d/data/$b"; done
+done
 
 case $BB in
   edsr|lso)  # our EDSR backbone and LSO share lso/; x8 rebuilds its capture from the x4 files

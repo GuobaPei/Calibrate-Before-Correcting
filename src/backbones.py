@@ -17,9 +17,9 @@ Three backends ship here:
 
 ``baseline``    one of the released checkpoints of the paper's nine
                 backbones (``backbone.weights``), rebuilt from its own code
-                (``backbone.repo``) by ``baselines/adapters.py``. This is how
-                the trained rows are reproduced; baselines/README.md lists
-                every checkpoint and how to obtain the upstream code.
+                in ``third_party/`` (or ``backbone.repo``) by
+                ``baselines/adapters.py``. This is how the trained rows are
+                reproduced; baselines/README.md lists every checkpoint.
 
 ``checkpoint``  loads a TorchScript module or a pickled ``nn.Module`` from
                 ``backbone.path`` and calls it as ``model(msi, lr_hsi)``.

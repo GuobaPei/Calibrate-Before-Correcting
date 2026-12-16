@@ -88,11 +88,25 @@ With every backbone corrected alike, calibrated EDSR still ranks first on all fo
 | `src/selftest.py` | Correctness checks that need no data |
 | `configs/` | One YAML per benchmark × protocol |
 | `assets/` | The CAVE/Harvard 31×3 spectral response used by the configs, and the README figures |
-| `baselines/` | The nine backbones and the UTAL control: patches to their upstream code, the training launchers and the checkpoint adapters ([README](baselines/README.md)) |
+| `baselines/` | Running and retraining the nine backbones and the UTAL control: checkpoint adapters, the training launcher, the UTAL scripts and our patches ([README](baselines/README.md)) |
+| `third_party/` | Code of the seven external backbones and of UTAL at the commits we trained from, with our patches applied ([README](third_party/README.md)) |
 | `lso/` | Model and training code of our EDSR backbone and of LSO, vendored from the LSO repository (MIT) |
 | `realdata/` | The ZY1-02D real-data experiment: Wald-protocol repairs and the band figures ([README](realdata/README.md)) |
 
 No path is hard-coded: every path comes from a config file or a command-line argument.
+
+### Where each result comes from
+
+| Paper result | Code |
+|---|---|
+| Tables 1–2; supplementary Table 10 (all 36 backbone–benchmark pairs) | `src/evaluate.py` with the [released checkpoints](#checkpoints); the wrong-operator column: `src/diagnostics.py`; the UTAL rows: `baselines/utal/` |
+| Supplementary Tables 3–4 (test-time cost, UTAL control) | `baselines/utal/` |
+| Supplementary Tables 5–6 (supplied-Gaussian) | Frozen and corrected EDSR+adapter rows: `configs/gaussian_*.yaml` with the `gaussian_edsr_adapter_*` checkpoints; the other methods' rows are the published numbers of the LSO paper |
+| Supplementary Tables 7 and 9, Figure 1 (hidden scale, iterations, step size) | `src/diagnostics.py` ([below](#supplementary-diagnostics)) |
+| Supplementary Tables 13–14 and the off-grid probe of Table 12 | `src/evaluate.py` with `--set degradation.…` and `calibration.gamma_candidates` |
+| Supplementary Table 16, Figures 3–5 (ZY1-02D) | `realdata/zy1d.py` |
+
+Not in the repository: the scripts behind supplementary Table 2 and the weight-update rows of Tables 5–6 (`src/ttt.py` holds the update step), the Oracle column of Table 10, Table 8 (operator families), Table 11 (scene reliability), the held-out and gate probes of Table 12, and Table 15 (noise); the stored predictions of the seven external backbones in Figure 2; and the figure scripts.
 
 ## Checkpoints
 
@@ -105,7 +119,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Tested with Python 3.12, PyTorch 2.2.2, NumPy 1.26, SciPy 1.15, h5py 3.13 and PyYAML 6.0 on CPU. The trained backbones need a CUDA GPU and, except EDSR and LSO, their upstream code (`bash baselines/setup.sh`). The paper's GPU results were produced on NVIDIA A30 (24 GB) GPUs under Ubuntu 20.04. Every operator is dense or FFT arithmetic with no custom kernels, so any PyTorch ≥ 2.0 gives the same numbers.
+Tested with Python 3.12, PyTorch 2.2.2, NumPy 1.26, SciPy 1.15, h5py 3.13 and PyYAML 6.0 on CPU. The trained backbones need a CUDA GPU and the packages their code in `third_party/` imports (S³O needs the mamba-ssm CUDA kernels). The paper's GPU results were produced on NVIDIA A30 (24 GB) GPUs under Ubuntu 20.04. Every operator is dense or FFT arithmetic with no custom kernels, so any PyTorch ≥ 2.0 gives the same numbers.
 
 ## Quick check (no data needed)
 
@@ -221,4 +235,4 @@ We thank the providers of the CAVE and Harvard databases, the LSO authors for th
 
 ## License
 
-MIT; see [LICENSE](LICENSE). `lso/` keeps its own MIT licence (`lso/LICENSE`). The patches in `baselines/patches/` apply to third-party code that keeps its authors' terms.
+MIT; see [LICENSE](LICENSE). `lso/` keeps its own MIT licence (`lso/LICENSE`). The code in `third_party/` is by other authors and keeps their terms ([third_party/README.md](third_party/README.md)).
