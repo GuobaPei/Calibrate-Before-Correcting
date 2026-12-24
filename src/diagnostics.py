@@ -7,9 +7,12 @@ Four controls, each answering an objection the main table cannot:
 ``wrong_operator``  Correct through a deliberately mismatched operator (an
                     isotropic Gaussian, when the true operator is composed).
                     If any smoothing would do, this should still help. It
-                    does not -- it costs tens of dB -- which is what shows
-                    the *calibrated* operator carries the gain rather than
-                    the correction loop being generically beneficial.
+                    does not, which is what shows the *calibrated* operator
+                    carries the gain rather than the correction loop being
+                    generically beneficial. Two numbers are reported:
+                    ``wrong_operator`` inverts the exponent first, so only the
+                    PSF is wrong; ``wrong_operator_raw_capture`` does not, and
+                    is the "Wrong op." column of the paper (see README).
 
 ``hidden_scale``    Hide the operator's width and re-estimate it while the
                     true width is swept away from the trained setting. Tests
@@ -83,9 +86,13 @@ def wrong_operator(cfg, device="cpu"):
         ops.isotropic_gaussian_psf(0.5 * scale), scale, cache_key=("wrong", scale))
     wrong = _mean_mpsnr(gts, [correct.mcc(x, z, wrong_op, alpha, steps)
                               for x, z in zip(x0s, zs)])
+    # The paper's column: the same wrong PSF on the raw capture, exponent left in.
+    raw = _mean_mpsnr(gts, [correct.mcc(x, y, wrong_op, alpha, steps)
+                            for x, y in zip(x0s, ys)])
     return {"open_loop": base, "matched_operator": matched,
-            "wrong_operator": wrong,
-            "delta_matched": matched - base, "delta_wrong": wrong - base}
+            "wrong_operator": wrong, "wrong_operator_raw_capture": raw,
+            "delta_matched": matched - base, "delta_wrong": wrong - base,
+            "delta_wrong_raw_capture": raw - base}
 
 
 def hidden_scale(cfg, device="cpu", factors=(0.75, 1.0, 1.25, 1.5)):

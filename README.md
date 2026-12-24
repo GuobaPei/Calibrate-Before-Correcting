@@ -100,7 +100,7 @@ No path is hard-coded: every path comes from a config file or a command-line arg
 
 | Paper result | Code |
 |---|---|
-| Tables 1–2; supplementary Table 10 (all 36 backbone–benchmark pairs) | `src/evaluate.py` with the [released checkpoints](#checkpoints); the wrong-operator column: `src/diagnostics.py`; the UTAL rows: `baselines/utal/` |
+| Tables 1–2; supplementary Table 10 (all 36 backbone–benchmark pairs) | `src/evaluate.py` with the [released checkpoints](#checkpoints); the wrong-operator column: `src/diagnostics.py` (see the [erratum](#erratum)); the UTAL rows: `baselines/utal/` |
 | Supplementary Table 2 (what to adapt at test time) | `experiments/what_to_adapt.py` |
 | Supplementary Tables 3–4 (test-time cost, UTAL control) | `baselines/utal/` |
 | Supplementary Tables 5–6 (supplied-Gaussian) | Frozen and corrected EDSR+adapter rows: `configs/gaussian_*.yaml` with the `gaussian_edsr_adapter_*` checkpoints; the test-time weight update row: `experiments/what_to_adapt.py`; the other methods' rows are the published numbers of the LSO paper |
@@ -204,7 +204,7 @@ python -m src.diagnostics --config configs/composed_cave_x4.yaml --which all \
 
 | Diagnostic | Question |
 |---|---|
-| `wrong_operator` | Would any smoothing do? Corrects through a deliberately mismatched isotropic Gaussian at the same iteration budget. |
+| `wrong_operator` | Would any smoothing do? Corrects through a deliberately mismatched isotropic Gaussian at the same iteration budget, with and without inverting the exponent (see the [erratum](#erratum)). |
 | `hidden_scale` | Does calibration follow an operator that has moved? Re-estimates the width while the true width sweeps 0.75–1.5× the trained setting, and reports the share of the oracle gain recovered. |
 | `alpha_sweep` | Is α tuned? Sweeps the correction step size. |
 | `convergence` | MPSNR against the iteration count. |
@@ -236,6 +236,18 @@ Run on the released checkpoints on one A30, they give back the paper's values: T
 ## Real data
 
 `realdata/zy1d.py` runs the ZY1-02D experiment: both backbones, trained on simulated CAVE data, on a real satellite pair under Wald's protocol, with MCC and the two LR-only repairs, plus the band figures of the supplement. [`realdata/README.md`](realdata/README.md) lists the inputs and the expected table.
+
+## Erratum
+
+**Wrong-operator control.** The paper says an assumed isotropic Gaussian costs 26–30 dB (RQ4, the conclusion, and the "Wrong op." column of supplementary Table 10). That control also skipped the exponent inversion (γ = 0.6), so the number combines two errors, and the supplement's "every row therefore differs in one factor only" does not hold for this column. With the exponent inverted, the wrong PSF alone costs 9.6 dB on CAVE ×4 (released EDSR checkpoint, mean over the 11 scenes):
+
+| CAVE ×4 | MPSNR | Change |
+|:--|--:|--:|
+| Open loop | 48.41 | |
+| Wrong PSF, exponent inverted | 38.77 | −9.64 |
+| Wrong PSF, exponent not inverted (the paper's column) | 18.87 | −29.53 |
+
+A wrong operator still turns the gain into a loss there; the other configurations have not been rerun this way. The supplied-Gaussian controls have no exponent and are unaffected (Figure 5c, supplementary Table 8), as are all open-loop, SC-MCC and oracle numbers. `python -m src.diagnostics --which wrong_operator` reports both versions.
 
 ## Notes
 
